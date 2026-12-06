@@ -196,14 +196,31 @@ It does not require {cmd:stoned}. {opt vce(robust)} continues to request a
 separate covariance diagnostic and does not change these intervals.
 Example: {cmd:convnls y, inputs(x) context(z, ci(jk2011)) level(95)}.
 
+{marker ci_coverage}{...}
 {pstd}
-In the development simulation (40 observations, 100 replications per design),
-the nominal 95% {cmd:jk2011} intervals covered the true coefficient in 85 of 93, 77 of 82
-and 51 of 81 fits returning an interval at input-context correlations of 0,
-0.5 and 0.8, respectively. The remaining fits failed the strict convergence
-requirement. At correlation 0.8 the mean auxiliary SE was 0.023 and the
-empirical SD of the coefficient was 0.048 among eligible fits.
-See {cmd:tests/contextci_coverage.do} for the design and seed.
+{bf:Reference simulation for contextual CI coverage.} The estimation output gives
+the selected nominal level and one interval per coefficient. Width is upper minus
+lower. Empirical coverage is measured over repeated samples with a known coefficient.
+The following results use a fixed 95% level, n=40, one input and one contextual
+variable, true coefficient -0.2, and 100 independent samples per correlation.
+
+{asis}
+  Method   Corr  Fit/plan  Hits/fit  Cov%  MCSE(pp)  Width   Mean SE  Emp SD
+  jk2011   0.0  93/100   85/93   91.4    2.9    0.0876   0.0223   0.0270
+  jk2011   0.5  82/100   77/82   93.9    2.6    0.0884   0.0225   0.0279
+  jk2011   0.8  81/100   51/81   63.0    5.4    0.0889   0.0227   0.0478
+  kjs2015  0.0  93/100   86/93   92.5    2.7    0.0905   0.0223   0.0270
+  kjs2015  0.5  82/100   77/82   93.9    2.6    0.0913   0.0225   0.0279
+  kjs2015  0.8  81/100   52/81   64.2    5.3    0.0919   0.0227   0.0478
+{smcl}
+
+{pstd}
+Fit counts strict fits returning intervals. Coverage, mean interval width, mean
+estimated SE and empirical SD of estimates use those fits. MCSE is the Monte
+Carlo standard error of coverage in percentage points. These values describe
+this simulation design, including when the current command uses another level.
+At correlation 0.8 both procedures substantially undercovered.
+{p_end}
 
 {phang}
 {opt rts(string)} specifies the returns-to-scale assumption.

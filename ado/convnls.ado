@@ -511,9 +511,28 @@ program define convnls, eclass sortpreserve
             else {
                 di as text "Johnson and Kuosmanen (2011) auxiliary OLS, additive CNLS adaptation"
                 di as text "Experimental `level'% pointwise Wald intervals for context coefficients"
-                di as text "High input-context correlation produced undercoverage in the development simulation."
             }
-            matrix list e(context_ci), noheader
+            di as text "Current sample: N = `n_obs'; VRS; homoskedastic auxiliary OLS standard errors"
+            tempname ci_display
+            matrix `ci_display' = e(context_ci)
+            mata: st_matrix("`ci_display'", (st_matrix("`ci_display'"), st_matrix("`ci_display'")[.,4] - st_matrix("`ci_display'")[.,3]))
+            matrix rownames `ci_display' = `context'
+            matrix colnames `ci_display' = estimate se lower upper width
+            matrix list `ci_display', noheader
+            di as text "Reference simulation: nominal 95%, N = 40, true coefficient = -0.2"
+            di as text "100 simulated samples per input-context correlation. Coverage uses returned intervals."
+            di as text "  Corr  Fit/plan  Hits/fit  Cov%  MCSE(pp)  Width   Mean SE  Emp SD"
+            if "`contextci'" == "jk2011" {
+                di as text "  0.0  93/100   85/93   91.4    2.9    0.0876   0.0223   0.0270"
+                di as text "  0.5  82/100   77/82   93.9    2.6    0.0884   0.0225   0.0279"
+                di as text "  0.8  81/100   51/81   63.0    5.4    0.0889   0.0227   0.0478"
+            }
+            else {
+                di as text "  0.0  93/100   86/93   92.5    2.7    0.0905   0.0223   0.0270"
+                di as text "  0.5  82/100   77/82   93.9    2.6    0.0913   0.0225   0.0279"
+                di as text "  0.8  81/100   52/81   64.2    5.3    0.0919   0.0227   0.0478"
+            }
+            di as text "{help convnls##ci_coverage:Simulation design and column definitions}"
         }
         else di as text "SEs, tests, and confidence intervals are not validated; e(V) is not posted."
         if "`vce'" != "none" {
