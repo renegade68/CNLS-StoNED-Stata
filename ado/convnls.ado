@@ -14,8 +14,7 @@ program define convnls, eclass sortpreserve
         [FRONTier(string)] ///
         [GENerate(name)] ///
         [FITted(name)] ///
-        [CONtext(varlist numeric)] ///
-        [CONTEXTCI(string)] ///
+        [CONtext(string asis)] ///
         [RTS(string)] ///
         [noMONotone] ///
         [RHO(real -1)] ///
@@ -75,6 +74,16 @@ program define convnls, eclass sortpreserve
         exit 198
     }
 
+    if `"`context'"' != "" {
+        local 0 `"`context'"'
+        syntax varlist(numeric min=1) [, CI(string)]
+        local context `varlist'
+        local contextci = lower("`ci'")
+        if !inlist("`contextci'", "", "jk2011") {
+            di as error "ci() within context() must be jk2011"
+            exit 198
+        }
+    }
     local m : word count `inputs'
     local q : word count `context'
 
@@ -104,20 +113,9 @@ program define convnls, eclass sortpreserve
         exit 198
     }
 
-    local contextci = lower("`contextci'")
-    if "`contextci'" != "" {
-        if "`contextci'" != "jk2011" {
-            di as error "contextci() must be jk2011"
-            exit 198
-        }
-        if `q' == 0 {
-            di as error "contextci(jk2011) requires context()"
-            exit 198
-        }
-        if `n_obs' <= `q' + 1 {
-            di as error "contextci(jk2011) requires positive auxiliary residual degrees of freedom"
-            exit 2001
-        }
+    if "`contextci'" != "" & `n_obs' <= `q' + 1 {
+        di as error "ci(jk2011) requires positive auxiliary residual degrees of freedom"
+        exit 2001
     }
 
     local do_mono = 1
@@ -305,7 +303,7 @@ program define convnls, eclass sortpreserve
     // Keep the original joint coefficient as the center of each Wald interval.
     if "`contextci'" == "jk2011" {
         if `mata_converged' != 1 | `mata_admm_info'[1,1] != 1 {
-            di as error "contextci(jk2011) requires a strictly converged joint fit"
+            di as error "ci(jk2011) requires a strictly converged joint fit"
             exit 430
         }
         tempvar adjusted

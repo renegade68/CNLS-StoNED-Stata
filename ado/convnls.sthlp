@@ -29,7 +29,7 @@
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
-{synopt:{opt context(varlist)}}contextual variables with common one-stage CNLS coefficients{p_end}
+{synopt:{cmd:context(}{it:varlist} [{cmd:, ci(jk2011)}]{cmd:)}}common contextual coefficients; optional experimental Johnson and Kuosmanen (2011) intervals{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
 {synopt:{opt rts(string)}}returns to scale: {bf:vrs} (default) or {bf:crs}{p_end}
 {synopt:{opt nomon:otone}}suppress monotonicity constraints{p_end}
@@ -44,8 +44,7 @@
 {synopt:{cmdab:maxc:ut(}{it:#}{cmd:)}}maximum cutting-plane outer iterations (default: 100){p_end}
 {synopt:{opt addper(#)}}maximum number of newly added violations per cutting-plane iteration under {cmd:vcstrat(all)}; 0 means no user cap (internal candidate batch limit: 200000){p_end}
 {synopt:{opt prune(#)}}prune constraints with slack >= {it:#} (default: 0, no pruning){p_end}
-{synopt:{opt contextci(jk2011)}}experimental Johnson and Kuosmanen (2011) auxiliary OLS intervals for VRS context coefficients{p_end}
-{synopt:{opt level(#)}}confidence level for {opt contextci(jk2011)}; defaults to Stata's current level{p_end}
+{synopt:{opt level(#)}}confidence level for {cmd:ci(jk2011)} within {opt context()}; defaults to Stata's current level{p_end}
 {synopt:{opt verbose}}display iteration-level progress{p_end}
 {syntab:Algorithm (CNLS+-G)}
 {synopt:{opt init(string)}}constraint initialisation: {bf:none} (default), {bf:ele}, {bf:sweet}, or {bf:adam}{p_end}
@@ -120,7 +119,7 @@ supplied by the user. This is related to the one-stage approach of Johnson and
 Kuosmanen (2011), but does not automatically implement their multiplicative
 level-frontier specification by supplying a logged dependent variable.
 By default the command reports point estimates. Optional intervals for contextual
-coefficients are described under {opt contextci(jk2011)} below.
+coefficients are described under {cmd:ci(jk2011)} within {opt context()} below.
 
 
 {marker options}{...}
@@ -169,7 +168,7 @@ covariances of this implementation. N-q is not an established effective residual
 degrees of freedom for the jointly fitted CNLS frontier. A sandwich calculation
 does not by itself correct frontier bias, nonidentification, or dependence.
 {pstd}
-{opt contextci(jk2011)} requests a separate, experimental interval calculation
+{cmd:ci(jk2011)} within {opt context()} requests a separate, experimental interval calculation
 after a strictly converged VRS fit. It adapts the auxiliary regression described
 for Johnson and Kuosmanen (2011, theorem 2) to the additive CNLS frontier in
 the supplied coordinates. The paper studies a multiplicative level frontier.
@@ -185,7 +184,7 @@ and identifiable context effects. Coverage in a particular additive design
 requires validation. This option covers only the common linear coefficients.
 It does not require {cmd:stoned}. {opt vce(robust)} continues to request a
 separate covariance diagnostic and does not change these intervals.
-Example: {cmd:convnls y, inputs(x) context(z) contextci(jk2011) level(95)}.
+Example: {cmd:convnls y, inputs(x) context(z, ci(jk2011)) level(95)}.
 
 {pstd}
 In the development simulation (40 observations, 100 replications per design),
@@ -656,7 +655,7 @@ vector or covariance matrix. No new predict or inference support is implied.
 {synopt:{cmd:e(init_method)}}{cmd:none}, {cmd:ele}, {cmd:sweet}, or {cmd:adam}; initialisation used{p_end}
 {synopt:{cmd:e(vcstrat)}}{cmd:all}, {cmd:group}, or {cmd:one}; violation strategy used{p_end}
 {synopt:{cmd:e(vce)}}{cmd:none}; no inferential covariance is posted{p_end}
-{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} with {opt contextci(jk2011)}; otherwise {cmd:not_validated} with {opt context()}{p_end}
+{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} with {cmd:ci(jk2011)} within {opt context()}; otherwise {cmd:not_validated} with {opt context()}{p_end}
 {synopt:{cmd:e(context_diagnostic)}}requested legacy diagnostic with {cmd:context()}: none, ols, or robust{p_end}
 {synopt:{cmd:e(context_diagnostic_status)}}with {cmd:context()}: not_requested, not_certified, or legacy_formula_only{p_end}
 

@@ -13,7 +13,7 @@ foreach rho in 0 .5 .8 {
         quietly gen double x = runiform()
         quietly gen double z = `rho'*sqrt(12)*(x-.5)+sqrt(1-`rho'^2)*rnormal()
         quietly gen double y = sqrt(x)-.2*z+.15*rnormal()
-        capture quietly convnls y, inputs(x) context(z) contextci(jk2011) init(ele)
+        capture quietly convnls y, inputs(x) context(z, ci(jk2011)) init(ele)
         local rc = _rc
         if `rc'==0 {
             matrix c = e(context_ci)
