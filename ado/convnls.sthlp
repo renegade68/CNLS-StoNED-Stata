@@ -1,8 +1,5 @@
 {smcl}
-{* Public packaging documentation revision 25oct2026; estimator unchanged.}{...}
-{* Interface documentation review 29sep2026; inherited by display-only dev11 candidate.}{...}
-{* *! version 0.5.3-dev11  29sep2026 (skewness display correction)}{...}
-{* Context estimates are point estimates; covariance diagnostics are not validated inference.}{...}
+{* *! version 0.5.3-dev12 07dec2026 (experimental contextual intervals)}{...}
 {viewerjumpto "Syntax" "convnls##syntax"}{...}
 {viewerjumpto "Description" "convnls##description"}{...}
 {viewerjumpto "Options" "convnls##options"}{...}
@@ -47,7 +44,8 @@
 {synopt:{cmdab:maxc:ut(}{it:#}{cmd:)}}maximum cutting-plane outer iterations (default: 100){p_end}
 {synopt:{opt addper(#)}}maximum number of newly added violations per cutting-plane iteration under {cmd:vcstrat(all)}; 0 means no user cap (internal candidate batch limit: 200000){p_end}
 {synopt:{opt prune(#)}}prune constraints with slack >= {it:#} (default: 0, no pruning){p_end}
-{synopt:{opt level(#)}}accepted for compatibility; default is Stata's current confidence level; no confidence intervals are produced{p_end}
+{synopt:{opt contextci(jk2011)}}experimental Johnson and Kuosmanen (2011) auxiliary OLS intervals for VRS context coefficients{p_end}
+{synopt:{opt level(#)}}confidence level for {opt contextci(jk2011)}; defaults to Stata's current level{p_end}
 {synopt:{opt verbose}}display iteration-level progress{p_end}
 {syntab:Algorithm (CNLS+-G)}
 {synopt:{opt init(string)}}constraint initialisation: {bf:none} (default), {bf:ele}, {bf:sweet}, or {bf:adam}{p_end}
@@ -121,9 +119,8 @@ contextual variables jointly with an additive CNLS frontier in the coordinates
 supplied by the user. This is related to the one-stage approach of Johnson and
 Kuosmanen (2011), but does not automatically implement their multiplicative
 level-frontier specification by supplying a logged dependent variable.
-Only point estimates are supported. This version does not post {cmd:e(V)} or
-report standard errors, p-values, or confidence intervals for context coefficients,
-the nonparametric frontier, or subsequent StoNED efficiency scores.
+By default the command reports point estimates. Optional intervals for contextual
+coefficients are described under {opt contextci(jk2011)} below.
 
 
 {marker options}{...}
@@ -171,8 +168,33 @@ They are retained for numerical comparison, not as established asymptotic
 covariances of this implementation. N-q is not an established effective residual
 degrees of freedom for the jointly fitted CNLS frontier. A sandwich calculation
 does not by itself correct frontier bias, nonidentification, or dependence.
-The {opt level()} option remains accepted for syntax compatibility but produces
-no confidence intervals. No claim of interval coverage is made.
+{pstd}
+{opt contextci(jk2011)} requests a separate, experimental interval calculation
+after a strictly converged VRS fit. It adapts the auxiliary regression described
+for Johnson and Kuosmanen (2011, theorem 2) to the additive CNLS frontier in
+the supplied coordinates. The paper studies a multiplicative level frontier.
+For each estimation row the auxiliary outcome is the fitted contextual component
+plus the CNLS residual. OLS on all contextual variables with an intercept gives
+the homoskedastic standard errors. Pointwise Wald intervals use the joint CNLS
+coefficients and a standard normal critical value at {opt level(#)}.
+The auxiliary residual variance uses N-q-1 degrees of freedom.
+
+{pstd}
+Interpretation assumes independent observations, homoskedastic exogenous errors
+and identifiable context effects. Coverage in a particular additive design
+requires validation. This option covers only the common linear coefficients.
+It does not require {cmd:stoned}. {opt vce(robust)} continues to request a
+separate covariance diagnostic and does not change these intervals.
+Example: {cmd:convnls y, inputs(x) context(z) contextci(jk2011) level(95)}.
+
+{pstd}
+In the development simulation (40 observations, 100 replications per design),
+the nominal 95% intervals covered the true coefficient in 85 of 93, 77 of 82
+and 51 of 81 fits returning an interval at input-context correlations of 0,
+0.5 and 0.8, respectively. The remaining fits failed the strict convergence
+requirement. At correlation 0.8 the mean auxiliary SE was 0.023 and the
+empirical SD of the coefficient was 0.048 among eligible fits.
+See {cmd:tests/contextci_coverage.do} for the design and seed.
 
 {phang}
 {opt rts(string)} specifies the returns-to-scale assumption.
@@ -634,12 +656,15 @@ vector or covariance matrix. No new predict or inference support is implied.
 {synopt:{cmd:e(init_method)}}{cmd:none}, {cmd:ele}, {cmd:sweet}, or {cmd:adam}; initialisation used{p_end}
 {synopt:{cmd:e(vcstrat)}}{cmd:all}, {cmd:group}, or {cmd:one}; violation strategy used{p_end}
 {synopt:{cmd:e(vce)}}{cmd:none}; no inferential covariance is posted{p_end}
-{synopt:{cmd:e(inference_status)}}{cmd:not_validated} with {cmd:context()}{p_end}
+{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} with {opt contextci(jk2011)}; otherwise {cmd:not_validated} with {opt context()}{p_end}
 {synopt:{cmd:e(context_diagnostic)}}requested legacy diagnostic with {cmd:context()}: none, ols, or robust{p_end}
 {synopt:{cmd:e(context_diagnostic_status)}}with {cmd:context()}: not_requested, not_certified, or legacy_formula_only{p_end}
 
 {p2col 5 22 26 2: Matrices}{p_end}
 {synopt:{cmd:e(b)}}contextual-variable coefficient estimates, if {cmd:context()} is specified{p_end}
+{synopt:{cmd:e(context_ci)}}on request, rows are context variables; columns are estimate, se, lower, upper{p_end}
+{synopt:{cmd:e(context_ci_level)}}requested confidence level{p_end}
+{synopt:{cmd:e(context_ci_method)}}{cmd:jk2011} when requested{p_end}
 {synopt:{cmd:e(V_context_diagnostic)}}selected legacy formula, only when explicitly requested and certified; not {cmd:e(V)}{p_end}
 {synopt:{cmd:e(V_robust_diagnostic)}}legacy sandwich formula under the same restrictions; not validated inference{p_end}
 {synopt:{cmd:e(cp_history)}}cutting-plane iteration history: iteration, solved working-set size, total violations above tolerance (including active pairs), newly added constraints, true global maximum violation{p_end}
@@ -661,6 +686,13 @@ Badunenko, O., and P. Mozharovskyi. 2016.
 Nonparametric frontier analysis using Stata.
 {it:Stata Journal} 16(3): 550-589.
 DOI: {browse "https://doi.org/10.1177/1536867X1601600302":10.1177/1536867X1601600302}.{p_end}
+
+{phang}
+Johnson, A. L., and T. Kuosmanen. 2011.
+One-stage estimation of the effects of operational conditions and practices on
+productive performance: asymptotically normal and efficient, root-n consistent
+StoNEZD method. {it:Journal of Productivity Analysis} 36: 219-230.
+{browse "https://doi.org/10.1007/s11123-011-0231-5":doi:10.1007/s11123-011-0231-5}.{p_end}
 
 {phang}
 Kuosmanen, T. 2008.

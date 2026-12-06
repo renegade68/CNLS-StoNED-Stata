@@ -48,9 +48,10 @@ see [dependencies](DEPENDENCIES.txt).
 
 Inspect first-stage convergence and second-stage validity/boundary diagnostics.
 Reference scores are not necessarily between zero and one. Compatibility and
-numerical validity flags do not establish statistical accuracy. Context effects
-are point estimates; validated standard errors, tests and confidence intervals
-are not provided.
+numerical validity flags do not establish statistical accuracy. For VRS context coefficients, the default output gives point estimates.
+The opt-in `contextci(jk2011)` reports experimental pointwise intervals from
+a homoskedastic auxiliary regression adapted from Johnson and Kuosmanen (2011)
+to the additive CNLS model. See [convnls help](ado/convnls.sthlp) for assumptions.
 
 DDF remains a research extension. Its default reference path uses raw distance
 and coefficient-dependent ratios with unresolved interpretation/identification
