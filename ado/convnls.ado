@@ -79,8 +79,8 @@ program define convnls, eclass sortpreserve
         syntax varlist(numeric min=1) [, CI(string)]
         local context `varlist'
         local contextci = lower("`ci'")
-        if !inlist("`contextci'", "", "jk2011") {
-            di as error "ci() within context() must be jk2011"
+        if !inlist("`contextci'", "", "jk2011", "kjs2015") {
+            di as error "ci() within context() must be jk2011 or kjs2015"
             exit 198
         }
     }
@@ -114,7 +114,7 @@ program define convnls, eclass sortpreserve
     }
 
     if "`contextci'" != "" & `n_obs' <= `q' + 1 {
-        di as error "ci(jk2011) requires positive auxiliary residual degrees of freedom"
+        di as error "ci(`contextci') requires positive auxiliary residual degrees of freedom"
         exit 2001
     }
 
@@ -300,14 +300,14 @@ program define convnls, eclass sortpreserve
     }
 
     // Auxiliary OLS with an intercept and the exact CNLS estimation sample.
-    // Keep the original joint coefficient as the center of each Wald interval.
-    if "`contextci'" == "jk2011" {
+    // KJS (2015), section 7.7.3: use the coefficient table of this regression.
+    if "`contextci'" != "" {
         if `mata_converged' != 1 | `mata_admm_info'[1,1] != 1 {
-            di as error "ci(jk2011) requires a strictly converged joint fit"
+            di as error "ci(`contextci') requires a strictly converged joint fit"
             exit 430
         }
         tempvar adjusted
-        tempname ci_table crit aux_se
+        tempname ci_table crit aux_se center
         quietly matrix score double `adjusted' = `context_b' if `touse'
         quietly replace `adjusted' = `adjusted' + `generate' if `touse'
         quietly regress `adjusted' `context' if `touse'
@@ -316,6 +316,7 @@ program define convnls, eclass sortpreserve
             exit 498
         }
         scalar `crit' = invnormal(0.5 + `level'/200)
+        if "`contextci'" == "kjs2015" scalar `crit' = invttail(e(df_r), (100-`level')/200)
         matrix `ci_table' = J(`q', 4, .)
         matrix rownames `ci_table' = `context'
         matrix colnames `ci_table' = estimate se lower upper
@@ -327,9 +328,10 @@ program define convnls, eclass sortpreserve
                 di as error "Auxiliary standard error is unavailable for `z'"
                 exit 498
             }
-            matrix `ci_table'[`j',1] = (`context_b'[1,`j'], `aux_se', ///
-                `context_b'[1,`j'] - `crit' * `aux_se', ///
-                `context_b'[1,`j'] + `crit' * `aux_se')
+            scalar `center' = `context_b'[1,`j']
+            if "`contextci'" == "kjs2015" scalar `center' = _b[`z']
+            matrix `ci_table'[`j',1] = (`center', `aux_se', ///
+                `center' - `crit' * `aux_se', `center' + `crit' * `aux_se')
         }
     }
 
@@ -497,14 +499,20 @@ program define convnls, eclass sortpreserve
         di as text ""
         di as text "Context-variable point estimates (joint additive CNLS):"
         matrix list e(b), noheader
-        if "`contextci'" == "jk2011" {
+        if "`contextci'" != "" {
             ereturn matrix context_ci = `ci_table'
-            ereturn local context_ci_method "jk2011"
+            ereturn local context_ci_method "`contextci'"
             ereturn scalar context_ci_level = `level'
-            ereturn local inference_status "experimental_additive_jk2011"
-            di as text "Johnson and Kuosmanen (2011) auxiliary OLS, additive CNLS adaptation"
-            di as text "Experimental `level'% pointwise Wald intervals for context coefficients"
-            di as text "High input-context correlation produced undercoverage in the development simulation."
+            ereturn local inference_status "experimental_additive_`contextci'"
+            if "`contextci'" == "kjs2015" {
+                di as text "Kuosmanen, Johnson and Saastamoinen (2015), sec. 7.7.3"
+                di as text "Experimental `level'% auxiliary OLS t intervals for additive CNLS context coefficients"
+            }
+            else {
+                di as text "Johnson and Kuosmanen (2011) auxiliary OLS, additive CNLS adaptation"
+                di as text "Experimental `level'% pointwise Wald intervals for context coefficients"
+                di as text "High input-context correlation produced undercoverage in the development simulation."
+            }
             matrix list e(context_ci), noheader
         }
         else di as text "SEs, tests, and confidence intervals are not validated; e(V) is not posted."

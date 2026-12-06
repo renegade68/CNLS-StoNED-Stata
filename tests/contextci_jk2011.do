@@ -23,6 +23,17 @@ foreach v in z h {
     assert reldif(ci[`j',3],ci[`j',1]-invnormal(.95)*_se[`v']) < 1e-12
     assert reldif(ci[`j',4],ci[`j',1]+invnormal(.95)*_se[`v']) < 1e-12
 }
+quietly convnls y if _n <= 45, inputs(x) context(z h, ci(kjs2015)) level(90) init(ele)
+matrix kjs = e(context_ci)
+assert "`e(context_ci_method)'"=="kjs2015" & e(context_ci_level)==90
+quietly regress w z h if e(sample), level(90)
+matrix aux = r(table)
+forvalues j=1/2 {
+    foreach pair in "1 1" "2 2" "3 5" "4 6" {
+        gettoken col row : pair
+        assert reldif(kjs[`j',`col'],aux[`row',`j']) < 1e-12
+    }
+}
 quietly convnls y if _n <= 45, inputs(x) context(z h) init(ele)
 assert "`e(context_ci_method)'"=="" & "`e(inference_status)'"=="not_validated"
 quietly convnls y if _n <= 45, inputs(x) context(z h, ci(jk2011)) init(ele) vce(robust) level(90)

@@ -29,7 +29,7 @@
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
-{synopt:{cmd:context(}{it:varlist} [{cmd:, ci(jk2011)}]{cmd:)}}common contextual coefficients; optional experimental Johnson and Kuosmanen (2011) intervals{p_end}
+{synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
 {synopt:{opt rts(string)}}returns to scale: {bf:vrs} (default) or {bf:crs}{p_end}
 {synopt:{opt nomon:otone}}suppress monotonicity constraints{p_end}
@@ -44,7 +44,7 @@
 {synopt:{cmdab:maxc:ut(}{it:#}{cmd:)}}maximum cutting-plane outer iterations (default: 100){p_end}
 {synopt:{opt addper(#)}}maximum number of newly added violations per cutting-plane iteration under {cmd:vcstrat(all)}; 0 means no user cap (internal candidate batch limit: 200000){p_end}
 {synopt:{opt prune(#)}}prune constraints with slack >= {it:#} (default: 0, no pruning){p_end}
-{synopt:{opt level(#)}}confidence level for {cmd:ci(jk2011)} within {opt context()}; defaults to Stata's current level{p_end}
+{synopt:{opt level(#)}}confidence level for {cmd:ci()} within {opt context()}; defaults to Stata's current level{p_end}
 {synopt:{opt verbose}}display iteration-level progress{p_end}
 {syntab:Algorithm (CNLS+-G)}
 {synopt:{opt init(string)}}constraint initialisation: {bf:none} (default), {bf:ele}, {bf:sweet}, or {bf:adam}{p_end}
@@ -119,7 +119,7 @@ supplied by the user. This is related to the one-stage approach of Johnson and
 Kuosmanen (2011), but does not automatically implement their multiplicative
 level-frontier specification by supplying a logged dependent variable.
 By default the command reports point estimates. Optional intervals for contextual
-coefficients are described under {cmd:ci(jk2011)} within {opt context()} below.
+coefficients are described under {cmd:ci()} within {opt context()} below.
 
 
 {marker options}{...}
@@ -179,6 +179,16 @@ coefficients and a standard normal critical value at {opt level(#)}.
 The auxiliary residual variance uses N-q-1 degrees of freedom.
 
 {pstd}
+{cmd:context(z, ci(kjs2015))} implements the auxiliary OLS procedure described
+by Kuosmanen, Johnson and Saastamoinen (2015, section 7.7.3, p. 228) on the
+additive CNLS scale. Its interval table reproduces Stata's ordinary regression
+coefficient, standard error and two-sided t interval with N-q-1 degrees of
+freedom. The joint CNLS coefficients remain in {cmd:e(b)}. At a numerical
+solution these can differ slightly from the auxiliary OLS coefficients.
+The t reference is Stata's auxiliary-regression convention; finite-sample
+coverage for the jointly estimated frontier and context model is unestablished.
+
+{pstd}
 Interpretation assumes independent observations, homoskedastic exogenous errors
 and identifiable context effects. Coverage in a particular additive design
 requires validation. This option covers only the common linear coefficients.
@@ -188,7 +198,7 @@ Example: {cmd:convnls y, inputs(x) context(z, ci(jk2011)) level(95)}.
 
 {pstd}
 In the development simulation (40 observations, 100 replications per design),
-the nominal 95% intervals covered the true coefficient in 85 of 93, 77 of 82
+the nominal 95% {cmd:jk2011} intervals covered the true coefficient in 85 of 93, 77 of 82
 and 51 of 81 fits returning an interval at input-context correlations of 0,
 0.5 and 0.8, respectively. The remaining fits failed the strict convergence
 requirement. At correlation 0.8 the mean auxiliary SE was 0.023 and the
@@ -655,7 +665,7 @@ vector or covariance matrix. No new predict or inference support is implied.
 {synopt:{cmd:e(init_method)}}{cmd:none}, {cmd:ele}, {cmd:sweet}, or {cmd:adam}; initialisation used{p_end}
 {synopt:{cmd:e(vcstrat)}}{cmd:all}, {cmd:group}, or {cmd:one}; violation strategy used{p_end}
 {synopt:{cmd:e(vce)}}{cmd:none}; no inferential covariance is posted{p_end}
-{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} with {cmd:ci(jk2011)} within {opt context()}; otherwise {cmd:not_validated} with {opt context()}{p_end}
+{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} or {cmd:experimental_additive_kjs2015} with {cmd:ci()} within {opt context()}; otherwise {cmd:not_validated} with {opt context()}{p_end}
 {synopt:{cmd:e(context_diagnostic)}}requested legacy diagnostic with {cmd:context()}: none, ols, or robust{p_end}
 {synopt:{cmd:e(context_diagnostic_status)}}with {cmd:context()}: not_requested, not_certified, or legacy_formula_only{p_end}
 
@@ -663,7 +673,7 @@ vector or covariance matrix. No new predict or inference support is implied.
 {synopt:{cmd:e(b)}}contextual-variable coefficient estimates, if {cmd:context()} is specified{p_end}
 {synopt:{cmd:e(context_ci)}}on request, rows are context variables; columns are estimate, se, lower, upper{p_end}
 {synopt:{cmd:e(context_ci_level)}}requested confidence level{p_end}
-{synopt:{cmd:e(context_ci_method)}}{cmd:jk2011} when requested{p_end}
+{synopt:{cmd:e(context_ci_method)}}{cmd:jk2011} or {cmd:kjs2015} when requested{p_end}
 {synopt:{cmd:e(V_context_diagnostic)}}selected legacy formula, only when explicitly requested and certified; not {cmd:e(V)}{p_end}
 {synopt:{cmd:e(V_robust_diagnostic)}}legacy sandwich formula under the same restrictions; not validated inference{p_end}
 {synopt:{cmd:e(cp_history)}}cutting-plane iteration history: iteration, solved working-set size, total violations above tolerance (including active pairs), newly added constraints, true global maximum violation{p_end}
@@ -685,6 +695,12 @@ Badunenko, O., and P. Mozharovskyi. 2016.
 Nonparametric frontier analysis using Stata.
 {it:Stata Journal} 16(3): 550-589.
 DOI: {browse "https://doi.org/10.1177/1536867X1601600302":10.1177/1536867X1601600302}.{p_end}
+
+{phang}
+Kuosmanen, T., A. Johnson, and A. Saastamoinen. 2015.
+Stochastic nonparametric approach to efficiency analysis: a unified framework.
+In J. Zhu (ed.), {it:Data Envelopment Analysis: A Handbook of Models and Methods},
+191-244. {browse "https://doi.org/10.1007/978-1-4899-7553-9_7":Chapter 7}, pp. 227-228.{p_end}
 
 {phang}
 Johnson, A. L., and T. Kuosmanen. 2011.
