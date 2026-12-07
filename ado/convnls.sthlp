@@ -511,9 +511,7 @@ and uncertified (0) termination under either policy.
 {title:Examples}
 
 {pstd}
-The simulated examples below are self-contained. Save any data in memory
-before running them. A short scalar example is included in examples/quickstart.do.
-Empirical bank data and manuscript replication scripts are distributed separately.
+The simulated examples below can be run from the help file.
 
 {pstd}{ul:Example 1: Simulated cost frontier (VRS), StoNED two-stage}
 
@@ -555,10 +553,26 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {pstd}{ul:Example 4: Verbose output and convergence diagnostics}
 
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
+
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_diag) verbose tolerance(1e-5):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_diag) verbose tolerance(1e-5)}{p_end}
 {phang2}{stata ereturn list:. ereturn list}{p_end}
 
 {pstd}{ul:Example 5: CNLS+-G accelerated algorithm (Lee et al. 2013)}
+
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
 
 {phang2}{cmd:. * Recommended for n >= 100: Sweet Spot init + Group violation strategy}{p_end}
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_sweet) init(sweet) sweetpct(3) vcstrat(group):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_sweet) init(sweet) sweetpct(3) vcstrat(group)}{p_end}
@@ -568,9 +582,17 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {pstd}{ul:Example 6: Elementary Afriat init only}
 
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
+
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_ele) init(ele) vcstrat(group):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_ele) init(ele) vcstrat(group)}{p_end}
 
-{pstd}{ul:Example 7: Joint contextual-variable point estimates}
+{pstd}{ul:Example 7: Contextual coefficient and optional intervals}
 
 {phang2}{stata clear:. clear}{p_end}
 {phang2}{stata set seed 270627:. set seed 270627}{p_end}
@@ -582,6 +604,16 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {phang2}{stata convnls y, inputs(x) context(z) frontier(production) init(sweet) vcstrat(group) vce(robust) generate(ehat_ctx) fitted(fhat_ctx):. convnls y, inputs(x) context(z) frontier(production) init(sweet) vcstrat(group) vce(robust) generate(ehat_ctx) fitted(fhat_ctx)}{p_end}
 {phang2}{stata ereturn list:. ereturn list}{p_end}
+
+{pstd}
+On the same sample, request each experimental interval for the coefficient on z.
+Each command displays its interval after a strictly converged VRS fit.
+The nominal level here is 95%. See {help convnls##ci_coverage:reference simulation coverage}.
+
+{phang2}{stata convnls y, inputs(x) context(z, ci(jk2011)) level(95):. convnls y, inputs(x) context(z, ci(jk2011)) level(95)}{p_end}
+{phang2}{stata matrix list e(context_ci):. matrix list e(context_ci)}{p_end}
+{phang2}{stata convnls y, inputs(x) context(z, ci(kjs2015)) level(95):. convnls y, inputs(x) context(z, ci(kjs2015)) level(95)}{p_end}
+{phang2}{stata matrix list e(context_ci):. matrix list e(context_ci)}{p_end}
 
 
 {pstd}
