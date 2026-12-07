@@ -100,15 +100,44 @@ figures. {help stoned_legacy:Legacy formula documentation} describes that
 implementation; its old default wording applies only within legacy mode.
 
 {title:Examples}
+
+{pstd}{ul:Example 1: Simulated production frontier and native scores}
+
+{pstd}
+Run the lines in order. The fixed seed generates 40 observations with noise and half-normal inefficiency. After CNLS, the first stoned call gives MM/BC scores from the legacy implementation. The next two stoned calls illustrate PSL and the public MOM convention on the same residuals.
+
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen x1 = rnormal(1.5,.6):. gen x1 = rnormal(1.5,.6)}{p_end}
+{phang2}{stata gen x2 = rnormal(1,.4):. gen x2 = rnormal(1,.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0,.2)):. gen u = abs(rnormal(0,.2))}{p_end}
+{phang2}{stata gen y = 5 + .6*x1 + .4*x2 + rnormal(0,.1) - u:. gen y = 5 + .6*x1 + .4*x2 + rnormal(0,.1) - u}{p_end}
+{phang2}{stata convnls y, inputs(x1 x2) generate(ehat):. convnls y, inputs(x1 x2) generate(ehat)}{p_end}
+{phang2}{stata stoned ehat, implementation(legacy) generate(te_bc):. stoned ehat, implementation(legacy) generate(te_bc)}{p_end}
+{phang2}{stata summarize te_bc:. summarize te_bc}{p_end}
+{phang2}{stata stoned ehat, implementation(legacy) method(psl) generate(te_psl):. stoned ehat, implementation(legacy) method(psl) generate(te_psl)}{p_end}
+{phang2}{stata stoned ehat, implementation(pystoned) outcome(y) generate(te):. stoned ehat, implementation(pystoned) outcome(y) generate(te)}{p_end}
+
+{pstd}{ul:Example 2: Optional Python QLE and comparison diagnostics}
+
+{pstd}
+Copy the following lines into a do-file. In the first line, replace /path/to/python with the Python executable in the environment containing pyStoNED 0.7.3, NumPy 2.0.2 and SciPy 1.13.1. Run the whole block together so the local macro is available to each call. This example generates its own data.
+
+{phang2}{cmd:local py "/path/to/python"}{p_end}
+{phang2}{cmd:clear}{p_end}
+{phang2}{cmd:set seed 42}{p_end}
+{phang2}{cmd:set obs 40}{p_end}
+{phang2}{cmd:gen x1 = rnormal(1.5,.6)}{p_end}
+{phang2}{cmd:gen x2 = rnormal(1,.4)}{p_end}
+{phang2}{cmd:gen u = abs(rnormal(0,.2))}{p_end}
+{phang2}{cmd:gen y = 5 + .6*x1 + .4*x2 + rnormal(0,.1) - u}{p_end}
 {phang2}{cmd:convnls y, inputs(x1 x2) generate(ehat)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) generate(te)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) method(qle) pythonexec("/path/to/python") generate(te_qle)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) method(qle) invalid(raw) pythonexec("/path/to/python") generate(ref_score)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(pystoned) outcome(y) method(qle) pythonexec("`py'") generate(te_qle)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(pystoned) outcome(y) method(qle) invalid(raw) pythonexec("`py'") generate(ref_score)}{p_end}
 {phang2}{cmd:display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)}{p_end}
-{phang2}{cmd:stoned ehat, implementation(legacy) generate(te_bc)}{p_end}
-{phang2}{cmd:stoned ehat, implementation(legacy) method(psl) generate(te_psl)}{p_end}
-{phang2}{cmd:stoned ehat, implementation(legacy) outcome(y) diagnose pythonexec("/path/to/python") generate(te_bc_diag)}{p_end}
-{phang2}{cmd:stoned ehat, implementation(legacy) cet(mult) diagnose pythonexec("/path/to/python") generate(te_bc_mult)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(legacy) outcome(y) diagnose pythonexec("`py'") generate(te_bc_diag)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(legacy) cet(mult) diagnose pythonexec("`py'") generate(te_bc_mult)}{p_end}
 
 {title:Stored results and safety}
 {pstd}

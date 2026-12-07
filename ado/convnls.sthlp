@@ -1,8 +1,5 @@
 {smcl}
-{* Public packaging documentation revision 25oct2026; estimator unchanged.}{...}
-{* Interface documentation review 29sep2026; inherited by display-only dev11 candidate.}{...}
-{* *! version 0.5.3-dev11  29sep2026 (skewness display correction)}{...}
-{* Context estimates are point estimates; covariance diagnostics are not validated inference.}{...}
+{* *! version 0.5.3-dev12 07dec2026 (experimental contextual intervals)}{...}
 {viewerjumpto "Syntax" "convnls##syntax"}{...}
 {viewerjumpto "Description" "convnls##description"}{...}
 {viewerjumpto "Options" "convnls##options"}{...}
@@ -32,7 +29,7 @@
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
-{synopt:{opt context(varlist)}}contextual variables with common one-stage CNLS coefficients{p_end}
+{synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
 {synopt:{opt rts(string)}}returns to scale: {bf:vrs} (default) or {bf:crs}{p_end}
 {synopt:{opt nomon:otone}}suppress monotonicity constraints{p_end}
@@ -47,7 +44,7 @@
 {synopt:{cmdab:maxc:ut(}{it:#}{cmd:)}}maximum cutting-plane outer iterations (default: 100){p_end}
 {synopt:{opt addper(#)}}maximum number of newly added violations per cutting-plane iteration under {cmd:vcstrat(all)}; 0 means no user cap (internal candidate batch limit: 200000){p_end}
 {synopt:{opt prune(#)}}prune constraints with slack >= {it:#} (default: 0, no pruning){p_end}
-{synopt:{opt level(#)}}accepted for compatibility; default is Stata's current confidence level; no confidence intervals are produced{p_end}
+{synopt:{opt level(#)}}confidence level for {cmd:ci()} within {opt context()}; defaults to Stata's current level{p_end}
 {synopt:{opt verbose}}display iteration-level progress{p_end}
 {syntab:Algorithm (CNLS+-G)}
 {synopt:{opt init(string)}}constraint initialisation: {bf:none} (default), {bf:ele}, {bf:sweet}, or {bf:adam}{p_end}
@@ -121,9 +118,8 @@ contextual variables jointly with an additive CNLS frontier in the coordinates
 supplied by the user. This is related to the one-stage approach of Johnson and
 Kuosmanen (2011), but does not automatically implement their multiplicative
 level-frontier specification by supplying a logged dependent variable.
-Only point estimates are supported. This version does not post {cmd:e(V)} or
-report standard errors, p-values, or confidence intervals for context coefficients,
-the nonparametric frontier, or subsequent StoNED efficiency scores.
+By default the command reports point estimates. Optional intervals for contextual
+coefficients are described under {cmd:ci()} within {opt context()} below.
 
 
 {marker options}{...}
@@ -171,8 +167,60 @@ They are retained for numerical comparison, not as established asymptotic
 covariances of this implementation. N-q is not an established effective residual
 degrees of freedom for the jointly fitted CNLS frontier. A sandwich calculation
 does not by itself correct frontier bias, nonidentification, or dependence.
-The {opt level()} option remains accepted for syntax compatibility but produces
-no confidence intervals. No claim of interval coverage is made.
+{pstd}
+{cmd:ci(jk2011)} within {opt context()} requests a separate, experimental interval calculation
+after a strictly converged VRS fit. It adapts the auxiliary regression described
+for Johnson and Kuosmanen (2011, theorem 2) to the additive CNLS frontier in
+the supplied coordinates. The paper studies a multiplicative level frontier.
+For each estimation row the auxiliary outcome is the fitted contextual component
+plus the CNLS residual. OLS on all contextual variables with an intercept gives
+the homoskedastic standard errors. Pointwise Wald intervals use the joint CNLS
+coefficients and a standard normal critical value at {opt level(#)}.
+The auxiliary residual variance uses N-q-1 degrees of freedom.
+
+{pstd}
+{cmd:context(z, ci(kjs2015))} implements the auxiliary OLS procedure described
+by Kuosmanen, Johnson and Saastamoinen (2015, section 7.7.3, p. 228) on the
+additive CNLS scale. Its interval table reproduces Stata's ordinary regression
+coefficient, standard error and two-sided t interval with N-q-1 degrees of
+freedom. The joint CNLS coefficients remain in {cmd:e(b)}. At a numerical
+solution these can differ slightly from the auxiliary OLS coefficients.
+The t reference is Stata's auxiliary-regression convention; finite-sample
+coverage for the jointly estimated frontier and context model is unestablished.
+
+{pstd}
+Interpretation assumes independent observations, homoskedastic exogenous errors
+and identifiable context effects. Coverage in a particular additive design
+requires validation. This option covers only the common linear coefficients.
+It does not require {cmd:stoned}. {opt vce(robust)} continues to request a
+separate covariance diagnostic and does not change these intervals.
+Example: {cmd:convnls y, inputs(x) context(z, ci(jk2011)) level(95)}.
+
+{marker ci_coverage}{...}
+{pstd}
+{bf:Reference simulation for contextual CI coverage.} The estimation output gives
+the selected nominal level and one interval per coefficient. Width is upper minus
+lower. Empirical coverage is measured over repeated samples with a known coefficient.
+The following results use a fixed 95% level, n=40, one input and one contextual
+variable, true coefficient -0.2, and 100 independent samples per correlation.
+
+{asis}
+  Method   Corr  Fit/plan  Hits/fit  Cov%  MCSE(pp)  Width   Mean SE  Emp SD
+  jk2011   0.0  93/100   85/93   91.4    2.9    0.0876   0.0223   0.0270
+  jk2011   0.5  82/100   77/82   93.9    2.6    0.0884   0.0225   0.0279
+  jk2011   0.8  81/100   51/81   63.0    5.4    0.0889   0.0227   0.0478
+  kjs2015  0.0  93/100   86/93   92.5    2.7    0.0905   0.0223   0.0270
+  kjs2015  0.5  82/100   77/82   93.9    2.6    0.0913   0.0225   0.0279
+  kjs2015  0.8  81/100   52/81   64.2    5.3    0.0919   0.0227   0.0478
+{smcl}
+
+{pstd}
+Fit counts strict fits returning intervals. Coverage, mean interval width, mean
+estimated SE and empirical SD of estimates use those fits. MCSE is the Monte
+Carlo standard error of coverage in percentage points. These values describe
+this simulation design, including when the current command uses another level.
+At correlation 0.8 both procedures substantially undercovered.
+{p_end}
 
 {phang}
 {opt rts(string)} specifies the returns-to-scale assumption.
@@ -463,9 +511,7 @@ and uncertified (0) termination under either policy.
 {title:Examples}
 
 {pstd}
-The simulated examples below are self-contained. Save any data in memory
-before running them. A short scalar example is included in examples/quickstart.do.
-Empirical bank data and manuscript replication scripts are distributed separately.
+The simulated examples below can be run from the help file.
 
 {pstd}{ul:Example 1: Simulated cost frontier (VRS), StoNED two-stage}
 
@@ -507,10 +553,26 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {pstd}{ul:Example 4: Verbose output and convergence diagnostics}
 
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
+
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_diag) verbose tolerance(1e-5):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_diag) verbose tolerance(1e-5)}{p_end}
 {phang2}{stata ereturn list:. ereturn list}{p_end}
 
 {pstd}{ul:Example 5: CNLS+-G accelerated algorithm (Lee et al. 2013)}
+
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
 
 {phang2}{cmd:. * Recommended for n >= 100: Sweet Spot init + Group violation strategy}{p_end}
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_sweet) init(sweet) sweetpct(3) vcstrat(group):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_sweet) init(sweet) sweetpct(3) vcstrat(group)}{p_end}
@@ -520,9 +582,17 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {pstd}{ul:Example 6: Elementary Afriat init only}
 
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 42:. set seed 42}{p_end}
+{phang2}{stata set obs 40:. set obs 40}{p_end}
+{phang2}{stata gen ln_x1 = rnormal(1.5, 0.6):. gen ln_x1 = rnormal(1.5, 0.6)}{p_end}
+{phang2}{stata gen ln_x2 = rnormal(1.0, 0.4):. gen ln_x2 = rnormal(1.0, 0.4)}{p_end}
+{phang2}{stata gen u = abs(rnormal(0, 0.20)):. gen u = abs(rnormal(0, 0.20))}{p_end}
+{phang2}{stata gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u:. gen ln_c = 0.6*ln_x1 + 0.4*ln_x2 + rnormal(0,0.10) + u}{p_end}
+
 {phang2}{stata convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_ele) init(ele) vcstrat(group):. convnls ln_c, inputs(ln_x1 ln_x2) frontier(cost) generate(ehat_ele) init(ele) vcstrat(group)}{p_end}
 
-{pstd}{ul:Example 7: Joint contextual-variable point estimates}
+{pstd}{ul:Example 7: Contextual coefficient and optional intervals}
 
 {phang2}{stata clear:. clear}{p_end}
 {phang2}{stata set seed 270627:. set seed 270627}{p_end}
@@ -534,6 +604,16 @@ Empirical bank data and manuscript replication scripts are distributed separatel
 
 {phang2}{stata convnls y, inputs(x) context(z) frontier(production) init(sweet) vcstrat(group) vce(robust) generate(ehat_ctx) fitted(fhat_ctx):. convnls y, inputs(x) context(z) frontier(production) init(sweet) vcstrat(group) vce(robust) generate(ehat_ctx) fitted(fhat_ctx)}{p_end}
 {phang2}{stata ereturn list:. ereturn list}{p_end}
+
+{pstd}
+On the same sample, request each experimental interval for the coefficient on z.
+Each command displays its interval after a strictly converged VRS fit.
+The nominal level here is 95%. See {help convnls##ci_coverage:reference simulation coverage}.
+
+{phang2}{stata convnls y, inputs(x) context(z, ci(jk2011)) level(95):. convnls y, inputs(x) context(z, ci(jk2011)) level(95)}{p_end}
+{phang2}{stata matrix list e(context_ci):. matrix list e(context_ci)}{p_end}
+{phang2}{stata convnls y, inputs(x) context(z, ci(kjs2015)) level(95):. convnls y, inputs(x) context(z, ci(kjs2015)) level(95)}{p_end}
+{phang2}{stata matrix list e(context_ci):. matrix list e(context_ci)}{p_end}
 
 
 {pstd}
@@ -634,12 +714,15 @@ vector or covariance matrix. No new predict or inference support is implied.
 {synopt:{cmd:e(init_method)}}{cmd:none}, {cmd:ele}, {cmd:sweet}, or {cmd:adam}; initialisation used{p_end}
 {synopt:{cmd:e(vcstrat)}}{cmd:all}, {cmd:group}, or {cmd:one}; violation strategy used{p_end}
 {synopt:{cmd:e(vce)}}{cmd:none}; no inferential covariance is posted{p_end}
-{synopt:{cmd:e(inference_status)}}{cmd:not_validated} with {cmd:context()}{p_end}
+{synopt:{cmd:e(inference_status)}}{cmd:experimental_additive_jk2011} or {cmd:experimental_additive_kjs2015} with {cmd:ci()} within {opt context()}; otherwise {cmd:not_validated} with {opt context()}{p_end}
 {synopt:{cmd:e(context_diagnostic)}}requested legacy diagnostic with {cmd:context()}: none, ols, or robust{p_end}
 {synopt:{cmd:e(context_diagnostic_status)}}with {cmd:context()}: not_requested, not_certified, or legacy_formula_only{p_end}
 
 {p2col 5 22 26 2: Matrices}{p_end}
 {synopt:{cmd:e(b)}}contextual-variable coefficient estimates, if {cmd:context()} is specified{p_end}
+{synopt:{cmd:e(context_ci)}}on request, rows are context variables; columns are estimate, se, lower, upper{p_end}
+{synopt:{cmd:e(context_ci_level)}}requested confidence level{p_end}
+{synopt:{cmd:e(context_ci_method)}}{cmd:jk2011} or {cmd:kjs2015} when requested{p_end}
 {synopt:{cmd:e(V_context_diagnostic)}}selected legacy formula, only when explicitly requested and certified; not {cmd:e(V)}{p_end}
 {synopt:{cmd:e(V_robust_diagnostic)}}legacy sandwich formula under the same restrictions; not validated inference{p_end}
 {synopt:{cmd:e(cp_history)}}cutting-plane iteration history: iteration, solved working-set size, total violations above tolerance (including active pairs), newly added constraints, true global maximum violation{p_end}
@@ -661,6 +744,19 @@ Badunenko, O., and P. Mozharovskyi. 2016.
 Nonparametric frontier analysis using Stata.
 {it:Stata Journal} 16(3): 550-589.
 DOI: {browse "https://doi.org/10.1177/1536867X1601600302":10.1177/1536867X1601600302}.{p_end}
+
+{phang}
+Kuosmanen, T., A. Johnson, and A. Saastamoinen. 2015.
+Stochastic nonparametric approach to efficiency analysis: a unified framework.
+In J. Zhu (ed.), {it:Data Envelopment Analysis: A Handbook of Models and Methods},
+191-244. {browse "https://doi.org/10.1007/978-1-4899-7553-9_7":Chapter 7}, pp. 227-228.{p_end}
+
+{phang}
+Johnson, A. L., and T. Kuosmanen. 2011.
+One-stage estimation of the effects of operational conditions and practices on
+productive performance: asymptotically normal and efficient, root-n consistent
+StoNEZD method. {it:Journal of Productivity Analysis} 36: 219-230.
+{browse "https://doi.org/10.1007/s11123-011-0231-5":doi:10.1007/s11123-011-0231-5}.{p_end}
 
 {phang}
 Kuosmanen, T. 2008.
