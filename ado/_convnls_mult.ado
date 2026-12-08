@@ -7,8 +7,11 @@ program define _convnls_mult, eclass sortpreserve
     local m : word count `inputs'
     local rts=lower("`rts'")
     if "`rts'"=="" local rts vrs
-    if !inlist(lower("`frontier'"), "", "production") | !inlist("`rts'", "vrs", "crs") {
-        di as error "cet(mult) supports a monotone production frontier with rts(vrs) or rts(crs)"
+    local frontier=lower("`frontier'")
+    if "`frontier'"=="" local frontier production
+    if !inlist("`frontier'", "production", "cost") | !inlist("`rts'", "vrs", "crs") error 198
+    if "`frontier'"=="cost" & `m'!=1 {
+        di as error "multiplicative cost CNLS requires one input"
         exit 198
     }
     if missing(`tolerance') | `tolerance'<=0 | missing(`maxiter') | `maxiter'<1 error 198
@@ -50,6 +53,10 @@ program define _convnls_mult, eclass sortpreserve
     local temporary `residual' `level' `intercept' `slope'
     local solver _cnls_mult_fit
     local version 0.5.4-mult2
+    if "`frontier'"=="cost" & "`rts'"=="vrs" {
+        local solver _cnls_mult_cost_vrs
+        local version 0.5.4-mult1costvrs
+    }
     if `m'==2 {
         local temporary `temporary' `second_slope'
         local solver _cnls_mult_fit2
@@ -95,7 +102,7 @@ program define _convnls_mult, eclass sortpreserve
     char `generate'[cnls_version] "`version'"
     char `generate'[cnls_converged] "1"
     char `generate'[cnls_inner_status] "1"
-    char `generate'[cnls_frontier] "production"
+    char `generate'[cnls_frontier] "`frontier'"
     char `generate'[cnls_rts] "`rts'"
     char `generate'[cnls_n] "`N'"
     char `generate'[cnls_stop_reason] "`stop_reason'"
@@ -117,12 +124,12 @@ program define _convnls_mult, eclass sortpreserve
     ereturn local residual_signature "`signature'"
     ereturn local version "`version'"
     ereturn local stop_reason "`stop_reason'"
-    ereturn local frontier production
+    ereturn local frontier "`frontier'"
     ereturn local rts "`rts'"
     ereturn local cet mult
     ereturn local cmd convnls
     local scale=upper("`rts'")
-    di as text "Multiplicative CNLS (production `scale'), N = " as result e(N) ///
+    di as text "Multiplicative CNLS (`frontier' `scale'), N = " as result e(N) ///
         as text "   log-residual RSS = " as result %12.7g e(rss)
 end
 
@@ -154,6 +161,241 @@ void _cnls_mult_crs(string scalar xv,string scalar yv,string scalar sample,
     n=rows(ix)
     st_store(ix,tokens(out),(res,level,J(n,1,0),J(n,1,beta)))
     st_matrix(stats,(rss,0,rows(uniqrows(sort(x,1))),bound,0))
+}
+
+// Weighted projection of the site log means onto nondecreasing sequences.
+real colvector _cmcost_isotonic(real colvector target,real colvector w)
+{
+    real colvector value,mass,last
+    real scalar i,b,first,total
+    value=mass=last=J(rows(w),1,0)
+    b=0
+    for (i=1;i<=rows(w);i++) {
+        b++
+        value[b]=target[i]
+        mass[b]=w[i]
+        last[b]=i
+        while (b>1) {
+            if (value[b-1]<=value[b]) break
+            total=mass[b-1]+mass[b]
+            value[b-1]=value[b-1]+(value[b]-value[b-1])*mass[b]/total
+            mass[b-1]=total
+            last[b-1]=i
+            b--
+        }
+    }
+    first=1
+    for (i=1;i<=b;i++) {
+        mass[|first\last[i]|]=J(last[i]-first+1,1,value[i])
+        first=last[i]+1
+    }
+    return(mass)
+}
+
+// Convex nondecreasing levels are an intercept and nonnegative rising hinges.
+// Normalize at the largest input; repeated sites contribute their full weight.
+void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
+    string scalar out,real scalar tol,real scalar maxit,string scalar stats)
+{
+    real colvector ix,x,y,knots,group,w,target,coef,f,err,grad,dual,free,step,trial
+    real colvector hi,lo,radius,slopes,level,beta,alpha,res,active,projected
+    real colvector iso,upper,lower
+    real scalar iso_loss,excess,roundoff,multiplier,span,factor
+    real colvector growth,curvature,logscale
+    real matrix groups,H,Jw,obs
+    real scalar k,j,iter,center,loss,bound,m,rate,block,limit,choose,slope,viol
+    st_matrix(stats,J(1,5,.))
+    ix=selectindex(st_data(.,sample))
+    ix=ix[order(st_data(ix,xv),1)]
+    x=st_data(ix,xv)
+    y=ln(st_data(ix,yv))
+    groups=panelsetup(x,1)
+    knots=x[groups[,1]]
+    k=rows(knots)
+    group=J(rows(x),1,.)
+    target=w=J(k,1,.)
+    for (j=1;j<=k;j++) {
+        w[j]=groups[j,2]-groups[j,1]+1
+        group[|groups[j,1]\groups[j,2]|]=J(w[j],1,j)
+        target[j]=mean(y[|groups[j,1]\groups[j,2]|])
+    }
+    center=mean(y)
+    target=target:-center
+    H=J(k,k,0)
+    H[,1]=J(k,1,1)
+    for (j=2;j<=k;j++) {
+        H[|j,j\k,j|]=(knots[|j\k|]:-knots[j-1])/(knots[k]-knots[j-1])
+    }
+    if (hasmissing(H)) return
+    iso=_cmcost_isotonic(target,w)
+    iso_loss=.5*quadcross(iso-target,w,iso-target)
+    roundoff=64*epsilon(1)*k*(1+quadcross(target,w,target))
+    coef=active=J(k,1,0)
+    coef[1]=active[1]=1
+    for (iter=1;iter<=maxit;iter++) {
+        f=H*coef
+        err=ln(f)-target
+        loss=.5*quadcross(err,w,err)
+        if (missing(loss)) return
+        // The unconstrained site means give a lower bound on attainable loss.
+        radius=sqrt(2*loss:/w)
+        bound=max(radius)+max(abs(err))
+        grad=w:*err:/f
+        dual=H'*grad
+        // On the loss sublevel, every optimal level is in [lo,hi].
+        // If the diagonal Hessian is positive there, its minimum m bounds
+        // distance to any global optimum using a feasible cone normal.
+        upper=target+radius
+        lower=target-radius
+        if (max(radius)>=1) {
+            // Projection inequality: every feasible log vector in the
+            // current sublevel is within squared weighted distance
+            // 2*(loss-iso_loss) of the isotonic projection.
+            excess=max((0,loss-iso_loss))+roundoff
+            radius=sqrt(2*excess:/w)
+            upper=rowmin((upper,iso+radius))
+            lower=rowmax((lower,iso-radius))
+            // A feasible log fit is ordered even inside a projection pool.
+            for (j=k-1;j>=1;j--) upper[j]=min((upper[j],upper[j+1]))
+            for (j=2;j<=k;j++) lower[j]=max((lower[j],lower[j-1]))
+        }
+        if (bound>tol) {
+            lo=exp(lower)
+            hi=exp(upper)
+            m=min(w:*(1:-(upper-target)):/(hi:^2))
+            factor=.
+            if (m>0 & m<. & min(lo)>0 & !hasmissing(hi)) factor=2/m/min(lo)
+
+            // For d=log(opt/f), the loss beyond its level tangent is
+            // w*(d^2/2-err*(exp(d)-1-d)). Convexity of exp(t*d) in t
+            // bounds its weighted integral remainder by d^2*(2+growth)/6.
+            growth=exp(rowmax((upper-ln(f),J(k,1,0))))
+            curvature=w:*(1:-rowmax((err,J(k,1,0))):*((2:+growth)/3))
+            logscale=J(k,1,.)
+            if (!hasmissing(curvature) & min(curvature)>0 & !hasmissing(growth)) {
+                // |opt-f| <= |d|*f*(1+growth)/2. Apply Cauchy-Schwarz
+                // in the diagonal log-curvature norm and convert to max |d|.
+                logscale=f:*(1:+growth):/sqrt(curvature):/sqrt(min(curvature))
+            }
+            if (factor<. | !hasmissing(logscale)) {
+                projected=dual:*(coef:==0):*(dual:>0)
+                // Convert nonnegative hinge multipliers to a normal in level
+                // coordinates using adjacent slope differences (H inverse).
+                res=grad
+                res[1]=res[1]-projected[1]
+                for (j=2;j<=k;j++) {
+                    if (projected[j]==0) continue
+                    slope=projected[j]*(knots[k]-knots[j-1])
+                    res[j]=res[j]-slope/(knots[j]-knots[j-1])
+                    res[j-1]=res[j-1]+slope/(knots[j]-knots[j-1])
+                    if (j>2) {
+                        res[j-1]=res[j-1]+slope/(knots[j-1]-knots[j-2])
+                        res[j-2]=res[j-2]-slope/(knots[j-1]-knots[j-2])
+                    }
+                }
+                if (!hasmissing(res)) {
+                    bound=min((bound,factor*sqrt(quadcross(res,res))))
+                    if (!hasmissing(logscale)) bound=min((bound,norm(res:*logscale,2)))
+                }
+                if (bound>tol) {
+                    // A straight segment gives a complementary normal with
+                    // three entries: the two interpolation weights and -1.
+                    // Construct it directly to avoid differencing nearly
+                    // equal accumulated multipliers at clustered knots.
+                    res=grad
+                    for (j=2;j<k;j++) {
+                        if (coef[j+1]!=0 | res[j]>=0) continue
+                        multiplier=-res[j]
+                        span=knots[j+1]-knots[j-1]
+                        res[j-1]=res[j-1]-multiplier*((knots[j+1]-knots[j])/span)
+                        res[j+1]=res[j+1]-multiplier*((knots[j]-knots[j-1])/span)
+                        res[j]=0
+                    }
+                    if (!hasmissing(res)) {
+                        bound=min((bound,factor*sqrt(quadcross(res,res))))
+                        if (!hasmissing(logscale)) bound=min((bound,norm(res:*logscale,2)))
+                    }
+                }
+            }
+        }
+        if (bound<=tol) break
+        free=selectindex(active)
+        Jw=H[,free]:/f:*sqrt(w)
+        step=J(k,1,0)
+        step[free]=qrsolve(Jw,-err:*sqrt(w))
+        if (hasmissing(step)) return
+        choose=0
+        for (j=2;j<=k;j++) {
+            if (!active[j] & dual[j]<0) {
+                if (!choose) choose=j
+                else if (dual[j]<dual[choose]) choose=j
+            }
+        }
+        if (max(abs(H*step:/f))<max((1e-12,min((tol*.01,1e-8))))) {
+            if (choose) {
+                active[choose]=1
+                continue
+            }
+            if (max(abs(H*step:/f))<1e-15) return
+        }
+        rate=1
+        block=0
+        for (j=1;j<=k;j++) {
+            if (step[j]>=0) continue
+            limit=-coef[j]/step[j]
+            if (j==1) limit=limit*.99
+            if (limit<=rate) {
+                rate=limit
+                block=j
+            }
+        }
+        limit=rate
+        slope=quadcross(dual,step)
+        while (1) {
+            trial=coef+rate*step
+            if (block>1 & rate==limit) trial[block]=0
+            if (min(trial)>=0 & trial[1]>0) {
+                // Compare loss increments directly when fitted levels barely
+                // move. Subtracting total losses can erase the whole decrease.
+                res=(H*(trial-coef)):/f
+                if (min(res)<-.5 | hasmissing(res)) res=ln(H*trial)-ln(f)
+                else res=ln1p(res)
+                if (quadcross(res,w,err+.5*res)<=1e-4*rate*slope) break
+            }
+            rate=rate/2
+            if (rate<1e-15) return
+        }
+        coef=trial
+        if (block>1 & rate==limit) active[block]=0
+    }
+    if (iter>maxit) return
+    level=exp(ln(f):+center)
+    if (hasmissing(level) | min(level)<=0) return
+    slopes=J(k,1,0)
+    slope=0
+    for (j=2;j<=k;j++) {
+        slope=slope+(coef[j]/(knots[k]-knots[j-1]))*exp(center)
+        slopes[j-1]=slope
+    }
+    slopes[k]=slope
+    alpha=level-slopes:*knots
+    if (hasmissing(alpha) | hasmissing(slopes)) return
+    // A cost support lies below all fitted levels, touching at its own site.
+    viol=0
+    for (j=1;j<=k;j++) {
+        res=(alpha[j]:+slopes[j]*knots):/level
+        if (hasmissing(res)) return
+        viol=max((viol,max(res):-1,abs(res[j]-1)))
+    }
+    if (viol>1e-12 | hasmissing(ln(level))) return
+    bound=bound+max(abs(ln(level)-(ln(f):+center)))
+    if (bound>tol) return
+    beta=slopes[group,1]
+    res=y-ln(level[group,1])
+    obs=(res,level[group,1],alpha[group,1],beta)
+    if (hasmissing(obs) | missing(quadcross(res,res))) return
+    st_store(ix,tokens(out),obs)
+    st_matrix(stats,(quadcross(res,res),iter,k,bound,viol))
 }
 
 // The three columns hold coefficients at offsets -1, 0, +1 from idx.

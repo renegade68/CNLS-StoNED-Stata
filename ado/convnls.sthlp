@@ -28,7 +28,7 @@
 {syntab:Required}
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
-{synopt:{opt cet(addi|mult)}}additive (default) or experimental multiplicative production fit (one or two inputs under VRS or CRS){p_end}
+{synopt:{opt cet(addi|mult)}}additive (default) or experimental multiplicative fit (production: one or two inputs, VRS or CRS; cost: one input, VRS or CRS){p_end}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
 {synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
@@ -59,7 +59,7 @@
 {p2colreset}{...}
 
 
-{title:Experimental multiplicative production model}
+{title:Experimental multiplicative models}
 {pstd}
 {cmd:convnls y, inputs(x) cet(mult) generate(eps) fitted(f)} fits a positive,
 nondecreasing, concave function in input levels. It minimizes the sum
@@ -76,10 +76,30 @@ For constant returns to scale with one strictly positive input, use
 {cmd:convnls y, inputs(x) cet(mult) rts(crs) fitted(f) generate(eps)}.
 The frontier is f(x) = beta*x. The fitted slope is
 exp(mean(log(y)-log(x))) over the estimation sample, and the intercept is zero.
-Pass {cmd:eps} to {cmd:stoned} for the production MM/BC decomposition.
+For production use {cmd:stoned eps}. For a cost frontier, specify
+{cmd:frontier(cost)} in both stages:
+{cmd:convnls y, inputs(x) cet(mult) rts(crs) frontier(cost) generate(eps)}
+followed by {cmd:stoned eps, frontier(cost)}. The first-stage slope has the
+same formula. The second stage uses the cost sign for inefficiency.
 The closed-form fit reports {cmd:e(inner_iter)} = 0 and
 {cmd:e(stop_reason)} = {cmd:closed_form}. Its {cmd:e(logfit_error_bound)}
 is the largest absolute discrepancy between log(f)-log(x) and the fitted log slope.
+
+{pstd}
+With {cmd:frontier(cost) rts(vrs)} and one input, fitted costs are positive,
+nondecreasing and convex in input levels. Slopes of consecutive segments can
+increase. Each saved line supports the fit from below. Repeated inputs share
+one fitted level and retain their observation weights. The solver bounds the
+maximum log-level error using the loss at the current fit and, where available,
+a curvature bound on levels with equal or smaller loss. When the initial range
+is wide, the solver uses weighted isotonic regression of the site log means
+to tighten it. Straight segments provide additional convexity checks based
+on neighboring knots. A second bound uses curvature in log levels relative
+to the current fit; it can certify a fit when the level-curvature bound is too
+loose. Widely dispersed
+site means can prevent certification. Error 430 preserves existing outputs.
+{cmd:e(max_viol)} bounds the largest relative support excess or discrepancy
+at the line's own site. Use {cmd:stoned eps, frontier(cost)} in the second stage.
 
 {pstd}
 With two strictly positive inputs, {cmd:inputs(x1 x2) cet(mult) rts(crs)}
@@ -94,7 +114,7 @@ when the sample contains only one ray. The solver checks the log-fit error
 bound and the supporting planes before saving estimates.
 
 {pstd}
-The default VRS mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
+The production VRS mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
 {cmd:generate()}, {cmd:fitted()}, {cmd:tolerance()} and {cmd:maxiter()}.
 The defaults are 1e-7 for the numerical bound on the maximum log-fitted error
 and 2000 active-set iterations. {cmd:e(rss)} is the observation-level log RSS.
@@ -107,7 +127,7 @@ Memory use grows quadratically
 with that count. A numerical failure returns error 430 before saving outputs.
 
 {pstd}
-For two inputs under VRS, specify {cmd:inputs(x1 x2)}. Observations with the same input
+For two production inputs under VRS, specify {cmd:inputs(x1 x2)}. Observations with the same input
 pair share a fitted level. At each pair, {cmd:_convnls_alpha},
 {cmd:_convnls_beta1} and {cmd:_convnls_beta2} describe one supporting plane
 in outcome units. Multiple slopes can support the same fitted levels.

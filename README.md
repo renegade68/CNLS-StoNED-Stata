@@ -54,6 +54,13 @@ production frontier. With two inputs, the fit pools observations by input ratio
 and returns two nonnegative supporting slopes in the original units. Example 10 in `help convnls` uses those slopes to predict output for a held-out observation. Pass the resulting log residuals to
 `stoned` as above.
 
+For one-input multiplicative cost CRS, use
+`convnls y, inputs(x) cet(mult) rts(crs) frontier(cost) generate(logeps)`
+and then `stoned logeps, frontier(cost)`. The input and cost must be positive under CRS.
+For VRS use `rts(vrs)` with the same cost option in both stages. Its experimental
+solver fits positive, nondecreasing convex levels and can return error 430 if
+the log-fit error bound cannot be certified.
+
 Scalar `stoned` defaults to method of moments with the Battese–Coelli
 conditional score, E[exp(−u) | z]. To reproduce the prior public default,
 specify `implementation(pystoned) outcome(y)`. Scripts passing `outcome()`

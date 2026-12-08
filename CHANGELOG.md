@@ -1,5 +1,10 @@
 # Changes
 
+## Development — Single-input multiplicative cost CNLS
+
+- Added cost CRS and experimental cost VRS fits for one input. Saved log
+  residuals retain the cost orientation for standalone MM/BC scoring.
+
 ## 2026-12-08 — Experimental multiplicative CNLS
 
 - Added `convnls, cet(mult)` for a single-input, monotone production frontier

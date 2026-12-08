@@ -91,6 +91,10 @@ residuals, {cmd:stoned eps} requests MM/BC and {cmd:implementation(pystoned)}
 requires explicit {cmd:cet(mult)}. KDE, DDF-specific projected outcomes,
 and the public frontier-envelope method are outside this command's new scope.
 
+{pstd}
+For a one-input multiplicative VRS or CRS cost fit, pass its saved log residual to
+{cmd:stoned eps, frontier(cost)} for MM/BC scoring.
+
 {title:Legacy implementation}
 {pstd}
 {cmd:implementation(legacy)} preserves RC3 sample moments, MM/PSL, stable
