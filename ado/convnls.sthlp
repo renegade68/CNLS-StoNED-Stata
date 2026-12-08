@@ -78,7 +78,10 @@ The defaults are 1e-7 for the numerical bound on the maximum log-fitted error
 and 2000 active-set iterations. {cmd:e(rss)} is the observation-level log RSS.
 {cmd:e(logfit_error_bound)} uses a dual bound for the convex log-level
 problem. {cmd:e(max_viol)} measures the largest positive log-shape violation.
-{cmd:e(n_knots)} counts distinct training inputs. Memory use grows quadratically
+{cmd:e(n_knots)} counts distinct training inputs. Distinct inputs retain their
+original spacing. On closely spaced inputs the solver works with fitted levels
+at the active knots and computes supporting slopes from the fitted spline basis.
+Memory use grows quadratically
 with that count. A numerical failure returns error 430 before saving outputs.
 
 {marker description}{...}

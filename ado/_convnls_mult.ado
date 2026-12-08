@@ -53,7 +53,7 @@ program define _convnls_mult, eclass sortpreserve
     label variable _convnls_alpha "Level-scale supporting line intercept"
     label variable _convnls_beta1 "Level-scale supporting slope for `inputs'"
     char `generate'[cnls_schema] "1"
-    char `generate'[cnls_version] "0.5.4-mult1"
+    char `generate'[cnls_version] "0.5.4-mult2"
     char `generate'[cnls_converged] "1"
     char `generate'[cnls_inner_status] "1"
     char `generate'[cnls_frontier] "production"
@@ -76,7 +76,7 @@ program define _convnls_mult, eclass sortpreserve
     ereturn local fitted_var "`fitted'"
     ereturn local residual_schema "1"
     ereturn local residual_signature "`signature'"
-    ereturn local version "0.5.4-mult1"
+    ereturn local version "0.5.4-mult2"
     ereturn local stop_reason "optimality_bound"
     ereturn local frontier production
     ereturn local rts vrs
@@ -89,50 +89,64 @@ end
 version 16
 mata:
 mata set matastrict on
-// The diagonal curvature of the weighted log least-squares objective bounds
-// distance to the optimum by the primal-dual gap. The capped ramp at knot j
-// is the only basis column with a slope change there.
-real rowvector _cnls_mult_certificate(real colvector knots,
-    real colvector coef, real colvector f, real colvector weight, real colvector err,
-    real colvector gradient)
+// Use fitted levels at positive-coefficient knots as free coordinates.
+// Inserting a slope change between two such knots adds a nonnegative tent
+// of unit height, zero at every free knot. Beyond the last free knot the
+// tent rises to one and stays there. These directions span the tangent cone.
+real rowvector _cnls_mult_certificate(real colvector x, real colvector coef,
+    real colvector f, real colvector weight, real colvector err)
 {
-    real scalar k,j,gap,viol,ratio,avg,slack,curv,lam,bound
-    real colvector station,logfit
-    k=rows(knots)
-    station=weight:*err
-    logfit=ln(f)
-    // Bound the log-fit error by strong convexity of weighted log SSE.
-    // Active level constraints yield multipliers for the corresponding
-    // convex log-shape inequalities. An inactive multiplier is zero.
-    viol=0
-    for (j=2;j<=k;j++) {
-        if (j<k) {
-            ratio=(knots[j+1]-knots[j])/(knots[j+1]-knots[j-1])
-            avg=ratio*f[j-1]+(1-ratio)*f[j+1]
-            slack=ln(avg)-logfit[j]
-            curv=ratio*((knots[j]-knots[j-1])/(knots[j]-knots[1]))
+    real colvector anchors,v,correction,normal_error,tent,idx,left,right
+    real scalar k,h,a,b,j,margin,violation,interp,bound,tail,choose
+    k=rows(x)
+    anchors=selectindex(coef:>0)
+    v=weight:*err:/f
+    choose=1
+    correction=J(k,1,0)
+    normal_error=J(k,1,0)
+    for (h=1;h<=rows(anchors);h++) {
+        a=anchors[h]
+        tail=(h==rows(anchors))
+        if (tail) b=k
+        else b=anchors[h+1]
+        idx=(a::b)
+        for (j=a+1;j<=b;j++) {
+            if (!tail & j==b) break
+            tent=J(rows(idx),1,1)
+            tent[|1\j-a+1|]=(x[|a\j|]:-x[a])/(x[j]-x[a])
+            if (!tail) tent[|j-a+1\b-a+1|]=(x[b]:-x[|j\b|])/(x[b]-x[j])
+            // A tent is nonnegative and equals one at j. Adding the deficit
+            // there repairs this inequality without spoiling any other one.
+            margin=quadcross(tent,v[idx])
+            correction[j]=max((0,-margin))
+            if (correction[j]>correction[choose]) choose=j
+        }
+        if (tail) {
+            normal_error[a]=normal_error[a]+sum(v[idx]+correction[idx])
         }
         else {
-            avg=f[j-1]
-            slack=logfit[j-1]-logfit[j]
-            curv=(knots[j]-knots[j-1])/(knots[j]-knots[1])
-        }
-        viol=max((viol,slack))
-        if (coef[j]>0 | gradient[j]<=0) continue
-        if (curv<=0 | missing(curv) | missing(slack)) return((.,.))
-        lam=gradient[j]*f[j]/curv
-        station[j]=station[j]-lam
-        if (j==k) station[j-1]=station[j-1]+lam
-        else {
-            station[j-1]=station[j-1]+lam*ratio*f[j-1]/avg
-            station[j+1]=station[j+1]+lam*(1-ratio)*f[j+1]/avg
+            // Assign each shared endpoint to the next interval.
+            idx=(a::(b-1))
+            left=(x[b]:-x[idx])/(x[b]-x[a])
+            right=(x[idx]:-x[a])/(x[b]-x[a])
+            normal_error[a]=normal_error[a]+quadcross(left,v[idx]+correction[idx])
+            normal_error[b]=normal_error[b]+quadcross(right,v[idx]+correction[idx])
         }
     }
-    // Only zero ramp coefficients receive multipliers, so complementarity
-    // contributes zero to the gap in this parameterization.
-    gap=.5*quadcross(station,1:/weight,station)
-    bound=sqrt(2*gap/min(weight))
-    return((bound,viol))
+    // Balancing the corrected derivative at the anchors makes it orthogonal
+    // to free directions while preserving every tent inequality. In log
+    // coordinates this normal is scaled by f. Strong convexity bounds the
+    // maximum log-fit error by the weighted norm of the remaining gradient.
+    normal_error=f:*(normal_error-correction)
+    bound=sqrt(quadcross(normal_error,1:/weight,normal_error)/min(weight))
+    violation=0
+    for (j=2;j<k;j++) {
+        interp=((x[j+1]-x[j])/(x[j+1]-x[j-1]))*f[j-1] +
+               ((x[j]-x[j-1])/(x[j+1]-x[j-1]))*f[j+1]
+        violation=max((violation,ln(interp)-ln(f[j])))
+    }
+    if (k>1) violation=max((violation,ln(f[k-1])-ln(f[k])))
+    return((bound,violation,choose))
 }
 
 // At knot j the normalized, capped ramp ramps[,j] stops rising. Nonnegative
@@ -140,11 +154,11 @@ real rowvector _cnls_mult_certificate(real colvector knots,
 void _cnls_mult_fit(string scalar xv,string scalar yv,string scalar sample,string scalar out,
     real scalar tol,real scalar maxit,string scalar stats)
 {
-    real colvector x,y,rows_used,permutation,group,knots,weight,target,coef,f,err,gradient,active,active_cols,step,negative,trial
-    real colvector slopes,levels,logfit,res,alpha,beta,dy
+    real colvector x,y,rows_used,permutation,group,knots,weight,target,coef,f,err,active,active_cols,step,negative,trial
+    real colvector slopes,levels,logfit,res,alpha,beta,dy,node_step,idx
     real matrix ramps,jac,groups,obs
     real scalar n,k,i,j,iter,center,loss,a,limit,directional
-    real scalar stepcap,block,choose,delta
+    real scalar stepcap,block,choose,delta,h,first,last,previous_slope,next_slope
     real rowvector certificate
     st_matrix(stats,J(1,5,.))
     rows_used=selectindex(st_data(.,sample))
@@ -179,25 +193,42 @@ void _cnls_mult_fit(string scalar xv,string scalar yv,string scalar sample,strin
         logfit=ln(f)
         err=logfit-target
         loss=.5*quadcross(err,weight,err)
-        gradient=quadcross(ramps,(weight:*err):/f)
-        certificate=_cnls_mult_certificate(knots,coef,f,weight,err,gradient)
+        certificate=_cnls_mult_certificate(knots,coef,f,weight,err)
         if (hasmissing(certificate)) return
         if (certificate[1]<=tol & certificate[2]<=1e-12) break
         active_cols=selectindex(active)
-        jac=ramps[,active_cols]:/f
-        step=J(k,1,0)
-        step[active_cols]=qrsolve(jac:*sqrt(weight),-err:*sqrt(weight))
-        if (hasmissing(step)) return
-        // Add a violating inactive ramp when the restricted fit is stationary.
-        if (max(abs(gradient[active_cols]))<=max((1e-12,min((tol*.01,1e-8)))) & sum(active)<k) {
-            negative=selectindex(!active :& (gradient:<0))
-            if (rows(negative)) {
-                choose=negative[order(gradient[negative],1)[1]]
-                active[choose]=1
-                continue
-            }
+        // Fit the restricted linear spline in its nodal values. Nearly
+        // coincident knots still have distinct identity rows in this basis.
+        jac=J(k,rows(active_cols),0)
+        for (h=1;h<rows(active_cols);h++) {
+            first=active_cols[h]
+            last=active_cols[h+1]
+            idx=(first::last)
+            jac[idx,h]=(knots[last]:-knots[idx])/(knots[last]-knots[first])
+            jac[idx,h+1]=(knots[idx]:-knots[first])/(knots[last]-knots[first])
         }
-        directional=quadcross(gradient,step)
+        first=active_cols[rows(active_cols)]
+        jac[(first::k),rows(active_cols)]=J(k-first+1,1,1)
+        jac=jac:/f
+        node_step=qrsolve(jac:*sqrt(weight),-err:*sqrt(weight))
+        if (hasmissing(node_step)) return
+        choose=certificate[3]
+        if (!active[choose] & min(coef[active_cols])>0 &
+            max(abs(node_step:/f[active_cols]))<=max((1e-12,min((tol*.01,1e-8))))) {
+            active[choose]=1
+            continue
+        }
+        step=J(k,1,0)
+        step[1]=node_step[1]
+        next_slope=0
+        for (h=rows(active_cols);h>=2;h--) {
+            first=active_cols[h-1]
+            last=active_cols[h]
+            previous_slope=(node_step[h]-node_step[h-1])/(knots[last]-knots[first])
+            step[last]=(knots[last]-knots[1])*(previous_slope-next_slope)
+            next_slope=previous_slope
+        }
+        directional=quadcross(weight:*err,jac*node_step)
         negative=selectindex(step:<0)
         stepcap=1
         block=0
@@ -231,7 +262,9 @@ void _cnls_mult_fit(string scalar xv,string scalar yv,string scalar sample,strin
     if (min(levels)<=0 | hasmissing(levels)) return
     if (max(abs(ln(levels)-(logfit:+center)))>min((tol,1e-10))) return
     slopes=J(k,1,0)
-    for (j=1;j<k;j++) slopes[j]=(levels[j+1]-levels[j])/(knots[j+1]-knots[j])
+    // Differentiate the ramps directly. Differencing rounded fitted levels
+    // can lose the supporting slope at nearly coincident input values.
+    for (j=k;j>=2;j--) slopes[j-1]=slopes[j]+exp(center)*coef[j]/(knots[j]-knots[1])
     if (k>1) slopes[k]=slopes[k-1]
     beta=slopes[group,1]
     alpha=levels[group,1]-beta:*x
@@ -239,6 +272,6 @@ void _cnls_mult_fit(string scalar xv,string scalar yv,string scalar sample,strin
     obs=(res,levels[group,1],alpha,beta)
     if (hasmissing(obs) | missing(quadcross(res,res))) return
     st_store(rows_used,tokens(out),obs)
-    st_matrix(stats,(quadcross(res,res),iter,k,certificate))
+    st_matrix(stats,(quadcross(res,res),iter,k,certificate[1],certificate[2]))
 }
 end
