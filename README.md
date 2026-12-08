@@ -57,9 +57,13 @@ and returns two nonnegative supporting slopes in the original units. Example 10 
 For one-input multiplicative cost CRS, use
 `convnls y, inputs(x) cet(mult) rts(crs) frontier(cost) generate(logeps)`
 and then `stoned logeps, frontier(cost)`. The input and cost must be positive under CRS.
-For VRS use `rts(vrs)` with the same cost option in both stages. Its experimental
-solver fits positive, nondecreasing convex levels and can return error 430 if
-the log-fit error bound cannot be certified.
+For variable returns to scale, run
+`convnls y, inputs(x) cet(mult) rts(vrs) frontier(cost) generate(logeps)`,
+then `stoned logeps, frontier(cost)`. The experimental VRS solver fits positive,
+nondecreasing convex costs. After `convnls`, `display e(logfit_error_bound)`
+shows the certified upper bound on absolute log fitted-cost error at the observed input levels.
+If the solver cannot meet `tolerance()`, it returns error 430 and preserves
+existing output variables.
 
 The Finnish electricity example fits total expenditure (`TOTEX`) to energy
 supplied (`Energy`) for 89 firms under cost CRS. It reloads the saved log

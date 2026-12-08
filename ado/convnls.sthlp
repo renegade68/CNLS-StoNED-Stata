@@ -96,8 +96,13 @@ is wide, the solver uses weighted isotonic regression of the site log means
 to tighten it. Straight segments provide additional convexity checks based
 on neighboring knots. A second bound uses curvature in log levels relative
 to the current fit; it can certify a fit when the level-curvature bound is too
-loose. Widely dispersed
-site means can prevent certification. Error 430 preserves existing outputs.
+loose. When these checks are inconclusive, the solver can use the first
+slope's nonnegativity and the convexity constraints on neighboring segments,
+including where consecutive slopes differ. After a successful fit,
+{cmd:e(logfit_error_bound)} reports the certified upper bound on the maximum
+absolute log fitted-cost error at the observed input levels. The bound must
+meet {cmd:tolerance()}. If the solver cannot certify the fit, it returns
+error 430 and preserves existing output variables.
 {cmd:e(max_viol)} bounds the largest relative support excess or discrepancy
 at the line's own site. Use {cmd:stoned eps, frontier(cost)} in the second stage.
 

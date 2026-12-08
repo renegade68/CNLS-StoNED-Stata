@@ -1,5 +1,12 @@
 # Changes
 
+## 2026-12-08 — One-input multiplicative cost VRS
+
+- Improved convergence certification for flat segments and changes in slope.
+  The solver can check the bound before reaching the iteration limit.
+- Verified the Finnish electricity fit and all 89 leave-one-firm-out fits at
+  `tolerance(1e-10)` in Stata MP 16.1 and Stata SE 19.
+
 ## Development — In-sample StoNED frontier
 
 - Added paired `fitvar()` and `frontierhat()` options to produce a best-practice

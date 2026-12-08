@@ -55,7 +55,7 @@ program define _convnls_mult, eclass sortpreserve
     local version 0.5.4-mult2
     if "`frontier'"=="cost" & "`rts'"=="vrs" {
         local solver _cnls_mult_cost_vrs
-        local version 0.5.4-mult1costvrs
+        local version 0.5.5-mult1costvrs
     }
     if `m'==2 {
         local temporary `temporary' `second_slope'
@@ -197,16 +197,353 @@ real colvector _cmcost_isotonic(real colvector target,real colvector w)
 
 // Convex nondecreasing levels are an intercept and nonnegative rising hinges.
 // Normalize at the largest input; repeated sites contribute their full weight.
+// Additional cost VRS certificate. x, f and coef are those of the current feasible iterate.
+real scalar _cmcost_ratio(real scalar d)
+{
+    if (abs(d)<.02) return(1+d/3+d^2/12+exp(abs(d))*abs(d)^3/60)
+    return(2*(exp(d)-1-d)/d^2+1e-11)
+}
+
+real scalar _cmcost_donors(real colvector x,real colvector f,real colvector w,
+    real colvector e,real colvector u,real colvector raw,real colvector coef,real scalar mu)
+{
+    real scalar i,j,k,n,l,r,m,left,right,def,cut,a,b,cm,cl,rank,best,L,R,CL,CR
+    real colvector credit,idx
+    n=rows(x)
+    credit=raw:-mu
+    idx=order(raw,1)
+    for (i=1;i<=n;i++) {
+        j=idx[i]
+        if (raw[j]>=mu) break
+        if (j==1 | j==n) return(0)
+        if (coef[j+1]!=0) return(0)
+        left=j-1
+        while (left>1) {
+            if (coef[left+1]!=0) break
+            left--
+        }
+        right=j+1
+        while (right<n) {
+            if (coef[right+1]!=0) break
+            right++
+        }
+        l=left
+        for (k=left+1;k<j;k++) if (credit[k]>credit[l]) l=k
+        r=j+1
+        for (k=j+2;k<=right;k++) if (credit[k]>credit[r]) r=k
+        def=(mu-raw[j])*(1+1e-12)
+        if (min((credit[l],credit[r]))<=def) return(0)
+        credit[l]=credit[l]-def
+        credit[r]=credit[r]-def
+        def=mu-w[j]*(1-max((0,e[j]))-1e-12)
+        if (def<=0) continue
+        cut=-.01
+        while (w[j]*(1-e[j]*_cmcost_ratio(cut)-1e-12)<=mu) {
+            cut=cut*2
+            if (cut < -100) return(0)
+        }
+        best=1
+        for (m=left;m<=right;m++) {
+            if (m==j | credit[m]<=0) continue
+            for (l=left;l<=right;l++) {
+                if (!(l<m & m<j) & !(j<m & m<l)) continue
+                if (credit[l]<=0) continue
+                a=((x[j]-x[m])/(x[j]-x[l]))*(f[l]/f[m])
+                b=((x[m]-x[l])/(x[j]-x[l]))*(f[j]/f[m])
+                cm=2*def/(b*((exp(cut)-1)/cut))^2*(1+1e-11)
+                // exp(u) bounds exprel(u) from above.
+                cl=cm*(a*exp(u[l]))^2
+                rank=max((cm/credit[m],cl/credit[l]))
+                if (missing(cm) | missing(cl) | missing(rank)) continue
+                if (rank<best) {
+                    best=rank
+                    L=l
+                    R=m
+                    CL=cl
+                    CR=cm
+                }
+            }
+        }
+        if (best>=1) return(0)
+        credit[L]=credit[L]-CL
+        credit[R]=credit[R]-CR
+    }
+    return(1)
+}
+
+// Check the normal-range domain for rising-hinge evaluation. Repeated raw
+// inputs have already been pooled; x here must contain distinct sites.
+real scalar _cmcost_input_domain(real colvector x,real colvector c,real colvector f)
+{
+    real scalar n,h,span,tiny
+    real colvector nz
+    n=rows(x)
+    if (n<2 | hasmissing(x) | hasmissing(c) | hasmissing(f)) return(0)
+    tiny=2^(-1022)
+    span=x[n]-x[1]
+    h=min(x[|2\n|]-x[|1\n-1|])
+    nz=select(c,c:>0)
+    if (rows(nz)==0 | min(c)<0 | h<tiny | missing(span) | min(f)<tiny) return(0)
+    if (h/span<tiny | min(nz)<tiny | (h/span)*min(nz)<tiny) return(0)
+    return(1)
+}
+
+// Return additive constant for a feasible allocation, missing for refusal.
+real scalar _cmcost_kallocation(real colvector x,real colvector f,real colvector e,
+    real colvector w,real colvector u,real colvector coef,real colvector lam,
+    real scalar mu,real scalar phase)
+{
+    real scalar n,i,j,k,left,right,l,r,m,first,last,a,b,def,cut,d,slack,constant
+    real scalar rank,best,bests,L,R,CL,CR,cm,cl,sgn,kernel,margin
+    real colvector raw,credit,money,idx,debit,chosen
+    n=rows(x)
+    margin=1e-11
+    raw=J(n,1,0)
+    for (j=1;j<=n;j++) raw[j]=w[j]*(1-max((0,e[j]))*_cmcost_ratio(u[j])-margin*(1+abs(e[j])))
+    if (hasmissing(raw)) return(.)
+    credit=raw:-mu
+    money=lam
+    constant=0
+    idx=order(raw,1)
+    for (i=1;i<=n;i++) {
+        j=idx[i]
+        if (raw[j]>=mu) break
+        if (j==1 | j==n) return(.)
+        left=j-1
+        while (left>1) {
+            if (coef[left+1]!=0) break
+            left--
+        }
+        right=j+1
+        while (right<n) {
+            if (coef[right+1]!=0) break
+            right++
+        }
+        for (sgn=1;sgn<=2;sgn++) {
+            def=(mu-raw[j])*(1+margin)
+            cut=-.01
+            if (sgn==2) {
+                def=mu-w[j]*(1-max((0,e[j]))-margin*(1+abs(e[j])))
+                if (def<=0) continue
+                while (w[j]*(1-e[j]*_cmcost_ratio(cut)-margin*(1+abs(e[j])))<=mu) {
+                    cut=2*cut
+                    if (cut < -100) return(.)
+                }
+            }
+            best=.
+            bests=.
+            chosen=J(n,1,0)
+            if (sgn==1 & (coef[j+1]==0 | phase==1)) {
+                for (l=left;l<j;l++) {
+                    for (r=j+1;r<=right;r++) {
+                        slack=0
+                        cm=def
+                        if (coef[j+1]>0) {
+                            a=(x[r]-x[j])/(x[r]-x[l])
+                            b=(x[j]-x[l])/(x[r]-x[l])
+                            d=ln((a*f[l]+b*f[r])/f[j])
+                            if (missing(d)) continue
+                            d=max((0,d))+margin
+                            slack=3*def*d^2*(1+margin)
+                            cm=1.5*def
+                        }
+                        cm=cm*(1+margin)
+                        if (cm>=min((credit[l],credit[r])) | missing(slack)) continue
+                        rank=max((cm/credit[l],cm/credit[r]))
+                        if (slack<bests | (slack==bests & rank<best)) {
+                            bests=slack
+                            best=rank
+                            L=l
+                            R=r
+                            CL=CR=cm
+                        }
+                    }
+                }
+            }
+            else {
+                for (m=left;m<=right;m++) {
+                    if (m==j | credit[m]<=0) continue
+                    for (l=left;l<=right;l++) {
+                        if (!(l<m & m<j) & !(j<m & m<l)) continue
+                        if (credit[l]<=0) continue
+                        a=((x[j]-x[m])/(x[j]-x[l]))*(f[l]/f[m])
+                        b=((x[m]-x[l])/(x[j]-x[l]))*(f[j]/f[m])
+                        if (min((a,b))<=0 | missing(a) | missing(b)) continue
+                        if (sgn==1) {
+                            cm=2*def*(exp(u[m])/b)^2
+                            cl=2*def*(a/b)^2
+                        }
+                        else {
+                            cm=2*def/(b*((exp(cut)-1)/cut))^2
+                            cl=cm*(a*exp(u[l]))^2
+                        }
+                        cm=cm*(1+margin)
+                        cl=cl*(1+margin)
+                        rank=max((cm/credit[m],cl/credit[l]))
+                        if (missing(cm) | missing(cl) | rank>=1 | rank>=best) continue
+                        debit=J(n,1,0)
+                        if (sgn==1) {
+                            first=min((l,j))
+                            last=max((l,j))
+                            for (k=first+1;k<last;k++) {
+                                kernel=(x[min((k,m))]-x[first])*((x[last]-x[max((k,m))])/(x[last]-x[first]))
+                                debit[k]=def*u[j]*(kernel/f[m])/b*(1+margin)
+                                if (debit[k]>=money[k] | debit[k]<=0 | missing(debit[k])) {
+                                    rank=1
+                                    break
+                                }
+                                rank=max((rank,debit[k]/money[k]))
+                            }
+                        }
+                        if (rank>=1 | rank>=best) continue
+                        best=rank
+                        bests=0
+                        L=m
+                        R=l
+                        CL=cm
+                        CR=cl
+                        chosen=debit
+                    }
+                }
+            }
+            if (missing(best) | missing(bests)) return(.)
+            credit[L]=(credit[L]-CL)*(1-margin)
+            credit[R]=(credit[R]-CR)*(1-margin)
+            money=(money-chosen):*(1-margin)
+            constant=(constant+bests)*(1+margin)
+        }
+    }
+    return(constant)
+}
+
+real scalar _cmcost_kink(real colvector x,real colvector f,real colvector e,real colvector w,
+    real colvector upper,real colvector coef,real colvector lam,real colvector scaled,real scalar pad)
+{
+    real scalar phase,i,best,c,mu,v,radius
+    real colvector u
+    real rowvector reserves
+    u=upper
+    reserves=(.1,.03,.01,.003,.001)
+    best=.
+    for (phase=1;phase<=2;phase++) {
+        v=norm(scaled:*exp(u),2)*(1+1e-11)
+        if (missing(v)) return(.)
+        for (i=1;i<=cols(reserves);i++) {
+            mu=reserves[i]
+            c=_cmcost_kallocation(x,f,e,w,u,coef,lam,mu,phase)
+            if (missing(c)) continue
+            radius=(v+sqrt(v^2+mu*c))/mu*(1+1e-11)+pad
+            if (!missing(radius)) best=min((best,radius))
+        }
+        if (missing(best)) return(.)
+        u=rowmin((u,J(rows(x),1,best)))
+    }
+    return(best)
+}
+
+real scalar _cmcost_coupled(real colvector x,real colvector w,real colvector t,
+    real colvector f,real colvector coef,real colvector iso,real scalar budget, real colvector maxlog, real scalar center)
+{
+    real colvector e,u,raw,res,grad,shift,weight,arithmetic,inputerr,multipliers,tp,lp,gp,allow
+    real scalar j,k,n,lo,hi,mid,v,lam,l,r,i,mu,pad,val,fp,lr,eps,tiny
+    n=rows(x)
+    if (min(f)<=0 | min(coef)<0 | hasmissing(f) | missing(budget)) return(.)
+    if (!_cmcost_input_domain(x,coef,f)) return(.)
+    e=ln(f)-t
+    u=raw=J(n,1,0)
+    for (j=1;j<=n;j++) {
+        lo=iso[j]
+        hi=lo+sqrt(budget/w[j])+1
+        for (i=1;i<=48;i++) {
+            mid=(lo+hi)/2
+            shift=rowmax((mid:-iso[|j\n|],J(n-j+1,1,0)))
+            v=quadcross(shift,w[|j\n|],shift)
+            if (v>budget) hi=mid
+            else lo=mid
+        }
+        u[j]=max((0,hi-ln(f[j])))+1e-12*(1+abs(hi)+abs(ln(f[j])))
+        raw[j]=w[j]*(1-max((0,e[j]))*_cmcost_ratio(u[j])-1e-11*(1+abs(e[j])))
+    }
+    if (hasmissing(raw) | hasmissing(u)) return(.)
+    grad=w:*e:/f
+    multipliers=J(n,1,0)
+    res=grad
+    allow=J(n,1,0)
+    eps=epsilon(1)
+    tiny=2^(-1022)
+    for (k=2;k<n;k++) {
+        if (coef[k+1]!=0) continue
+        lam=max((0,quadcross(x[|k+1\n|]:-x[k],grad[|k+1\n|])))
+        multipliers[k]=lam
+        if (missing(lam)) return(.)
+        if (lam==0) continue
+        l=lam/(x[k]-x[k-1])
+        r=lam/(x[k+1]-x[k])
+        lr=l+r
+        if (missing(lr)) return(.)
+        res[k-1]=res[k-1]-l
+        res[k]=res[k]+lr
+        res[k+1]=res[k+1]-r
+        // Upper bounds in gradient units; allowance applies to the chosen
+        // stored multiplier. Terms include spacing, division and each sum.
+        allow[k-1]=allow[k-1]+(3*eps*l+eps*abs(res[k-1])+4*tiny)
+        allow[k]=allow[k]+(5*eps*lr+eps*abs(res[k])+8*tiny)
+        allow[k+1]=allow[k+1]+(3*eps*r+eps*abs(res[k+1])+4*tiny)
+    }
+    // coef[2] is the first slope times the full input span. Only an
+    // exactly flat first interval makes this complementary term available.
+    if (coef[2]==0) {
+        lam=max((0,quadcross(x:-x[1],grad)))
+        if (missing(lam)) return(.)
+        if (lam>0) {
+            l=lam/(x[2]-x[1])
+            if (missing(l)) return(.)
+            multipliers[1]=lam
+            res[1]=res[1]+l
+            res[2]=res[2]-l
+            allow[1]=allow[1]+3*eps*l+eps*abs(res[1])+4*tiny
+            allow[2]=allow[2]+3*eps*l+eps*abs(res[2])+4*tiny
+        }
+    }
+    // Positive hinge summation has no cancellation. Allow for rounding
+    // in f/target and in summing the signed residual of the normal.
+    pad=32*n*epsilon(1)
+    weight=f:*exp(u)
+    // A chosen finite nonnegative multiplier is a valid normal coefficient.
+    // Each row has at most three hinge contributions, irrespective of n.
+    allow=allow:*(1+32*eps)
+    arithmetic=allow:*weight
+    // center is a fixed binary shift; its statistical estimation error cancels.
+    tp=epsilon(1):*((w:+6):*(1:+maxlog)+2:*(1:+abs(t)))
+    fp=epsilon(1)*(sum(coef:>0)+8)
+    lp=2*epsilon(1):*(1:+abs(ln(f)))
+    gp=4*epsilon(1):*(1:+abs(e))
+    inputerr=2:*w:*exp(u):*(tp:+lp:+gp:+fp:*(1:+abs(e)))
+    if (hasmissing(inputerr) | missing(fp) | fp>=.01) return(.)
+    val=norm(abs(res):*weight+arithmetic+inputerr,2)
+    if (missing(val)) return(.)
+    for (i=1;i<=3;i++) {
+        mu=10^(-i)
+        if (_cmcost_donors(x,f,w,e,u,raw,coef,mu)) {
+            return(2*val/mu+pad)
+        }
+    }
+    return(_cmcost_kink(x,f,e,w,u,coef,multipliers,((abs(res)+allow):*f+inputerr:/exp(u)):*(1+1e-11),pad))
+}
+
 void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
     string scalar out,real scalar tol,real scalar maxit,string scalar stats)
 {
     real colvector ix,x,y,knots,group,w,target,coef,f,err,grad,dual,free,step,trial
     real colvector hi,lo,radius,slopes,level,beta,alpha,res,active,projected
-    real colvector iso,upper,lower
+    real colvector iso,upper,lower,maxlog
     real scalar iso_loss,excess,roundoff,multiplier,span,factor
     real colvector growth,curvature,logscale
     real matrix groups,H,Jw,obs
     real scalar k,j,iter,center,loss,bound,m,rate,block,limit,choose,slope,viol
+    real scalar alt,retry,delay
+    delay=1
+    retry=1
     st_matrix(stats,J(1,5,.))
     ix=selectindex(st_data(.,sample))
     ix=ix[order(st_data(ix,xv),1)]
@@ -216,10 +553,11 @@ void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
     knots=x[groups[,1]]
     k=rows(knots)
     group=J(rows(x),1,.)
-    target=w=J(k,1,.)
+    target=w=maxlog=J(k,1,.)
     for (j=1;j<=k;j++) {
         w[j]=groups[j,2]-groups[j,1]+1
         group[|groups[j,1]\groups[j,2]|]=J(w[j],1,j)
+        maxlog[j]=max(abs(y[|groups[j,1]\groups[j,2]|]))
         target[j]=mean(y[|groups[j,1]\groups[j,2]|])
     }
     center=mean(y)
@@ -322,6 +660,11 @@ void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
             }
         }
         if (bound<=tol) break
+        if (iter==maxit) {
+            bound=_cmcost_coupled(knots,w,target,f,coef,iso,2*(max((0,loss-iso_loss))+roundoff),maxlog,center)
+            if (bound<=tol) break
+            return
+        }
         free=selectindex(active)
         Jw=H[,free]:/f:*sqrt(w)
         step=J(k,1,0)
@@ -334,12 +677,26 @@ void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
                 else if (dual[j]<dual[choose]) choose=j
             }
         }
+        // A small step triggers the additional bound. Acceptance still requires bound <= tol.
+        if (missing(factor) & hasmissing(logscale) & !choose & max(abs(H*step:/f))<max((1e-12,min((tol*.1,1e-8)))) & iter>=retry) {
+            alt=_cmcost_coupled(knots,w,target,f,coef,iso,2*(max((0,loss-iso_loss))+roundoff),maxlog,center)
+            if (alt<=tol) {
+                bound=alt
+                break
+            }
+            retry=iter+delay
+            delay=min((64,2*delay))
+        }
         if (max(abs(H*step:/f))<max((1e-12,min((tol*.01,1e-8))))) {
             if (choose) {
                 active[choose]=1
                 continue
             }
-            if (max(abs(H*step:/f))<1e-15) return
+            if (max(abs(H*step:/f))<1e-15) {
+                bound=_cmcost_coupled(knots,w,target,f,coef,iso,2*(max((0,loss-iso_loss))+roundoff),maxlog,center)
+                if (bound<=tol) break
+                return
+            }
         }
         rate=1
         block=0
@@ -366,7 +723,12 @@ void _cnls_mult_cost_vrs(string scalar xv,string scalar yv,string scalar sample,
                 if (quadcross(res,w,err+.5*res)<=1e-4*rate*slope) break
             }
             rate=rate/2
-            if (rate<1e-15) return
+            if (rate<1e-15) break
+        }
+        if (rate<1e-15) {
+            bound=_cmcost_coupled(knots,w,target,f,coef,iso,2*(max((0,loss-iso_loss))+roundoff),maxlog,center)
+            if (bound<=tol) break
+            return
         }
         coef=trial
         if (block>1 & rate==limit) active[block]=0
