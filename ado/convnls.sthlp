@@ -28,6 +28,7 @@
 {syntab:Required}
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
+{synopt:{opt cet(addi|mult)}}additive (default) or experimental single-input multiplicative production VRS fit{p_end}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
 {synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
@@ -57,6 +58,28 @@
 {synoptline}
 {p2colreset}{...}
 
+
+{title:Experimental multiplicative production model}
+{pstd}
+{cmd:convnls y, inputs(x) cet(mult) generate(eps) fitted(f)} fits a positive,
+nondecreasing, concave function of one input in levels. It minimizes the sum
+of squared log residuals. Each selected outcome must be positive. Tied
+input values share one fitted level, with every observation contributing to
+the objective. The fitted variable is in outcome units and {cmd:eps} equals
+log(y) minus log(f). The generated slope and intercept describe a supporting
+line in levels (right segment at an interior knot, left at the last knot).
+Use {cmd:stoned eps} for the default production MM/BC decomposition. For
+the public second-stage score request {cmd:implementation(pystoned) cet(mult)}.
+
+{pstd}
+This mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
+{cmd:generate()}, {cmd:fitted()}, {cmd:tolerance()} and {cmd:maxiter()}.
+The defaults are 1e-7 for the numerical bound on the maximum log-fitted error
+and 2000 active-set iterations. {cmd:e(rss)} is the observation-level log RSS.
+{cmd:e(logfit_error_bound)} uses a dual bound for the convex log-level
+problem. {cmd:e(max_viol)} measures the largest positive log-shape violation.
+{cmd:e(n_knots)} counts distinct training inputs. Memory use grows quadratically
+with that count. A numerical failure returns error 430 before saving outputs.
 
 {marker description}{...}
 {title:Description}
@@ -615,6 +638,16 @@ The nominal level here is 95%. See {help convnls##ci_coverage:reference simulati
 {phang2}{stata convnls y, inputs(x) context(z, ci(kjs2015)) level(95):. convnls y, inputs(x) context(z, ci(kjs2015)) level(95)}{p_end}
 {phang2}{stata matrix list e(context_ci):. matrix list e(context_ci)}{p_end}
 
+
+{pstd}
+{ul:Example 8: Single-input multiplicative production fit}
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 8129:. set seed 8129}{p_end}
+{phang2}{stata set obs 100:. set obs 100}{p_end}
+{phang2}{stata gen double x=1+4*runiform():. gen double x=1+4*runiform()}{p_end}
+{phang2}{stata gen double y=(.5+sqrt(x))*exp(.12*rnormal()-abs(.22*rnormal())):. gen double y=(.5+sqrt(x))*exp(.12*rnormal()-abs(.22*rnormal()))}{p_end}
+{phang2}{stata convnls y, inputs(x) cet(mult) generate(logeps) fitted(levelhat):. convnls y, inputs(x) cet(mult) generate(logeps) fitted(levelhat)}{p_end}
+{phang2}{stata stoned logeps, generate(bc):. stoned logeps, generate(bc)}{p_end}
 
 {pstd}
 {ul:Residual provenance for StoNED.}

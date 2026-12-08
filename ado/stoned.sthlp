@@ -83,7 +83,10 @@ Only admissible public results count as score agreement.
 {pstd}
 {cmd:cet(mult)} selects the public score transformation only. It does not
 refit a multiplicative first-stage CNLS model. Input residuals must come
-from the model intended by the user. KDE, DDF-specific projected outcomes,
+from the model intended by the user. {cmd:convnls y, inputs(x) cet(mult)}
+provides log residuals for the single-input production VRS model. For these
+residuals, {cmd:stoned eps} requests MM/BC and {cmd:implementation(pystoned)}
+requires explicit {cmd:cet(mult)}. KDE, DDF-specific projected outcomes,
 and the public frontier-envelope method are outside this command's new scope.
 
 {title:Legacy implementation}

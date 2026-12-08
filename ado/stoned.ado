@@ -6,6 +6,12 @@ program define stoned, eclass sortpreserve
         IMPLEMENTation(string) CET(string) OUTcome(varname numeric) ///
         PYTHONExec(string) VERBose DIAGnose INVALID(string)]
     local residual `varlist'
+    local first_cet : char `residual'[cnls_cet]
+    if "`first_cet'"=="mult" & lower("`cet'")!="mult" & ///
+        ("`diagnose'"!="" | lower("`implementation'")=="pystoned") {
+        di as error "CNLS log residuals require cet(mult) for pyStoNED scoring or comparison"
+        exit 198
+    }
     if "`diagnose'" == "" {
         _stoned_fit `0'
         exit

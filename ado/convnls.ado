@@ -11,7 +11,7 @@ program define convnls, eclass sortpreserve
     version 16.0
     syntax varlist(max=1 numeric) [if] [in], ///
         INputs(varlist numeric min=1) ///
-        [FRONTier(string)] ///
+        [FRONTier(string)] [CET(string)] ///
         [GENerate(name)] ///
         [FITted(name)] ///
         [CONtext(string asis)] ///
@@ -35,6 +35,14 @@ program define convnls, eclass sortpreserve
         [VERBose] ///
         [Level(cilevel)]
 
+    if lower("`cet'")=="mult" {
+        _convnls_mult `0'
+        exit
+    }
+    if !inlist(lower("`cet'"), "", "addi") {
+        di as error "cet() must be addi or mult"
+        exit 198
+    }
     marksample touse
     local depvar `varlist'
 
@@ -471,6 +479,7 @@ program define convnls, eclass sortpreserve
     ereturn scalar adamscreen = `adamscreen'
     capture ereturn matrix cp_history = `mata_cp_history'
 
+    ereturn local cet        "addi"
     ereturn local depvar     "`depvar'"
     ereturn local inputs     "`inputs'"
     ereturn local context    "`context'"
