@@ -767,6 +767,11 @@ whether the original inputs/outcome have since changed. Copying values with
 {cmd:generate} or through CSV does not carry these characteristics.
 
 {pstd}
+New fits also store a checksum of the paired fitted levels and residuals for
+{cmd:stoned, fitvar() frontierhat()}. It is checked on the full saved data
+and remains valid after both variables are sorted together.
+
+{pstd}
 {ul:Estimation sample.}
 On normal completion, {cmd:e(sample)} identifies the observations actually used,
 with or without {opt context()}; their count equals {cmd:e(N)}. The sample obeys

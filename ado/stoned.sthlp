@@ -14,6 +14,7 @@ QLE uses a source-checked external Python process with the published optimizer.
 {cmd:stoned} {it:residual} {ifin} [{cmd:,}
 {opt implementation(pystoned|legacy)} {opt method(mm|qle|psl)} {opt invalid(refuse|raw)}
 {opt frontier(production|cost)} {opt cet(addi|mult)} {opt outcome(varname)}
+{opt fitvar(varname)} {opt frontierhat(newvar)}
 {opt pythonexec(path)} {opt diagnose}
 {opt generate(newvar)} {opt inefficiency(newvar)} {opt verbose}]
 
@@ -95,13 +96,42 @@ and the public frontier-envelope method are outside this command's new scope.
 For a one-input multiplicative VRS or CRS cost fit, pass its saved log residual to
 {cmd:stoned eps, frontier(cost)} for MM/BC scoring.
 
+{title:Best-practice frontier at the observed inputs}
+{pstd}
+Specify {cmd:fitvar()} and {cmd:frontierhat()} together. Supply the saved
+first-stage fitted level in outcome units. The new variable contains the
+best-practice level for each selected observation. With contextual variables
+the supplied fit includes the contribution at the observed context.
+For example, after saving and reloading a multiplicative cost fit, run
+{cmd:stoned eps, frontier(cost) fitvar(costfit) frontierhat(bestcost) generate(bc)}.
+
+{pstd}
+Let g be the supplied level and mu={cmd:e(eu)}, the unconditional mean
+inefficiency estimated on the selected residual sample. Production returns
+g+mu (additive) or g*exp(mu) (multiplicative). Cost returns g-mu or
+g*exp(-mu). Zero mu returns g. A constant additive shift can break CRS.
+The calculation uses the supplied levels directly, including when the
+pyStoNED scoring implementation is selected. {cmd:generate()} continues
+to store the selected conditional score. Missing or invalid raw model
+parameters and nonconverged raw QLE estimates yield missing frontier levels.
+
+{pstd}
+New {help convnls} fits record the error scale and a checksum of the paired
+residuals and levels over the original data. Joint reordering and renaming
+are supported. Pair checks include observations outside an {cmd:if} or {cmd:in}
+restriction. Older tagged fits without a pair checksum and external fits
+report {cmd:e(fit_pair_status)=unverified}. For untagged inputs, specify both
+{cmd:frontier()} and {cmd:cet()}. Multiplicative fitted levels must be positive.
+Returned macros include {cmd:e(fit_var)}, {cmd:e(fit_cet)} and
+{cmd:e(frontierhat_var)}.
+
 {title:Legacy implementation}
 {pstd}
 {cmd:implementation(legacy)} preserves RC3 sample moments, MM/PSL, stable
 conditional formulas and BC scoring. Its method is {cmd:mm} (default) or
-{cmd:psl}. Without {cmd:diagnose}, {cmd:cet()} and {cmd:outcome()}
-are rejected. With {cmd:diagnose}, these options specify only the public
-comparison mapping: diagnostic {cmd:cet(addi)} requires {cmd:outcome(y)},
+{cmd:psl}. For legacy scores alone, omit {cmd:cet()} and {cmd:outcome()}.
+With {cmd:frontierhat()}, {cmd:cet()} can identify the fitted level scale.
+With {cmd:diagnose}, the public comparison also uses the specified mapping: diagnostic {cmd:cet(addi)} requires {cmd:outcome(y)},
 whereas explicit {cmd:cet(mult)} omits {cmd:outcome()}.
 The selected legacy fit and BC scores retain their original definitions.
 {cmd:invalid(raw)} remains unavailable with {cmd:implementation(legacy)}.

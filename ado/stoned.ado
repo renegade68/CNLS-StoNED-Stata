@@ -4,9 +4,18 @@ program define stoned, eclass sortpreserve
     syntax varname(max=1 numeric) [if] [in], ///
         [FRONTier(string) METHod(string) GENerate(name) INEFFiciency(name) ///
         IMPLEMENTation(string) CET(string) OUTcome(varname numeric) ///
-        PYTHONExec(string) VERBose DIAGnose INVALID(string)]
+        FITvar(varname numeric) FRONTIERHat(name) PYTHONExec(string) VERBose DIAGnose INVALID(string)]
     local residual `varlist'
     local first_cet : char `residual'[cnls_cet]
+    if ("`fitvar'"=="")!=("`frontierhat'"=="") {
+        di as error "specify fitvar() and frontierhat() together"
+        exit 198
+    }
+    local schema : char `residual'[cnls_schema]
+    if "`fitvar'"!="" & "`schema'"=="" & ("`frontier'"=="" | "`cet'"=="") {
+        di as error "external residuals require explicit frontier() and cet() for frontierhat()"
+        exit 198
+    }
     if "`first_cet'"=="mult" & lower("`cet'")!="mult" & ///
         ("`diagnose'"!="" | lower("`implementation'")=="pystoned") {
         di as error "CNLS log residuals require cet(mult) for pyStoNED scoring or comparison"
@@ -41,8 +50,8 @@ program define stoned, eclass sortpreserve
     if "`cet'" == "mult" & "`outcome'" != "" exit 198
     local output_score "`generate'"
     if "`output_score'"=="" local output_score "_stoned_te"
-    local output_names `output_score' `inefficiency'
-    local protected `residual' `outcome'
+    local output_names `output_score' `inefficiency' `frontierhat'
+    local protected `residual' `outcome' `fitvar'
     local collisions : list output_names & protected
     if "`collisions'"!="" exit 198
     local is_cost=("`frontier'"=="cost")
@@ -171,6 +180,10 @@ program define stoned, eclass sortpreserve
         local opts "`opts' cet(`cet')"
         if "`outcome'"!="" local opts "`opts' outcome(`outcome')"
         if lower("`method'")=="qle" local opts `"`opts' pythonexec("`pythonexec'")"'
+    }
+    if "`fitvar'"!="" {
+        local opts "`opts' fitvar(`fitvar') frontierhat(`frontierhat')"
+        if "`implementation'"=="legacy" local opts "`opts' cet(`cet')"
     }
     // Leave exact selected-fit errors intact. No diagnostics-as-success substitution.
     _stoned_fit `residual' `if' `in', `opts' `verbose'

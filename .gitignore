@@ -17,6 +17,7 @@
 /examples/*
 !/examples/quickstart.do
 !/examples/electricity_ddf_qle.do
+!/examples/electricity_cost_crs.do
 **/__pycache__/
 !/examples/bank-review/
 /examples/bank-review/*

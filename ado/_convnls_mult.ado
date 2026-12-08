@@ -86,6 +86,8 @@ program define _convnls_mult, eclass sortpreserve
     }
     quietly _datasignature `residual', nonames
     local signature "`r(datasignature)'"
+    quietly _convnls_pairsig `residual' `level'
+    local pair_signature "`r(signature)'"
     foreach name of local outputs {
         capture confirm variable `name', exact
         if !_rc drop `name'
@@ -107,6 +109,7 @@ program define _convnls_mult, eclass sortpreserve
     char `generate'[cnls_n] "`N'"
     char `generate'[cnls_stop_reason] "`stop_reason'"
     char `generate'[cnls_signature] "`signature'"
+    char `generate'[cnls_pair_signature] "`pair_signature'"
     char `generate'[cnls_cet] "mult"
     ereturn post, esample(`touse') properties("")
     ereturn scalar N=`N'

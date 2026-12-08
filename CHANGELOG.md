@@ -1,5 +1,11 @@
 # Changes
 
+## Development — In-sample StoNED frontier
+
+- Added paired `fitvar()` and `frontierhat()` options to produce a best-practice
+  level alongside the conditional score. New CNLS fits carry a checksum for
+  the joint residual and fitted levels.
+
 ## Development — Single-input multiplicative cost CNLS
 
 - Added cost CRS and experimental cost VRS fits for one input. Saved log

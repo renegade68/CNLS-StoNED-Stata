@@ -20,7 +20,7 @@ program define _stoned_fit, eclass sortpreserve
         [GENerate(name)]     ///
         [INEFFiciency(name)]  ///
         [IMPLEMENTation(string)] [CET(string)] [OUTcome(varname numeric)] ///
-        [PYTHONExec(string)] ///
+        [FITvar(varname numeric)] [FRONTIERHat(name)] [PYTHONExec(string)] ///
         [INVALID(string)] ///
         [VERBose]
 
@@ -59,6 +59,18 @@ program define _stoned_fit, eclass sortpreserve
         di as error "pystoned supports method(mm|qle); legacy supports method(mm|psl)"
         exit 198
     }
+    if "`fitvar'"!="" {
+        local fit_cet : char `resid_var'[cnls_cet]
+        local schema : char `resid_var'[cnls_schema]
+        if "`schema'"=="1" & "`fit_cet'"=="" local fit_cet addi
+        if "`fit_cet'"=="" local fit_cet=lower("`cet'")
+        if !inlist("`fit_cet'","addi","mult") | ("`cet'"!="" & lower("`cet'")!="`fit_cet'") {
+            di as error "cet() conflicts with the first-stage scale for frontierhat()"
+            exit 198
+        }
+        if "`fitvar'"=="`resid_var'" error 198
+        if "`implementation'"=="legacy" local cet ""
+    }
     if "`implementation'" == "pystoned" {
         if "`cet'" == "" local cet "addi"
         local cet = lower("`cet'")
@@ -89,15 +101,15 @@ program define _stoned_fit, eclass sortpreserve
         exit 198
     }
     if "`generate'" == "" local generate "_stoned_te"
-    local outputs `generate' `inefficiency'
+    local outputs `generate' `inefficiency' `frontierhat'
     local unique_outputs : list uniq outputs
     local n_outputs : word count `outputs'
     local n_unique : word count `unique_outputs'
     if `n_outputs' != `n_unique' {
-        di as error "generate() and inefficiency() must have distinct names"
+        di as error "output variables must have distinct names"
         exit 198
     }
-    local protected `resid_var' `touse' `outcome'
+    local protected `resid_var' `touse' `outcome' `fitvar'
     local collisions : list outputs & protected
     if "`collisions'" != "" {
         di as error "output names conflict with the residual variable: `collisions'"
@@ -183,6 +195,25 @@ program define _stoned_fit, eclass sortpreserve
             local stage1_rts "`e(rts)'"
         }
         di as text "Note: residual provenance is unverified; check first-stage convergence and frontier."
+    }
+
+    if "`fitvar'"!="" {
+        local pair_status unverified
+        local expected : char `resid_var'[cnls_pair_signature]
+        if "`expected'"!="" {
+            quietly _convnls_pairsig `resid_var' `fitvar'
+            if "`r(signature)'"!="`expected'" {
+                di as error "fitvar() and residual values no longer match the saved first-stage pairs"
+                exit 498
+            }
+            local pair_status verified
+        }
+        else di as text "Note: first-stage residual and fitted-level pairing is unverified."
+        quietly count if `touse' & (missing(`fitvar') | ("`fit_cet'"=="mult" & `fitvar'<=0))
+        if r(N) {
+            di as error "fitvar() requires observed levels on the selected sample, positive for cet(mult)"
+            exit 498
+        }
     }
 
     // Roll back dataset changes if any later calculation fails or is interrupted.
@@ -523,6 +554,24 @@ program define _stoned_fit, eclass sortpreserve
         }
     }
 
+    if "`frontierhat'"!="" {
+        tempname shift
+        scalar `shift'=-`exp_sign'*`sigma_u'*sqrt(2/_pi)
+        quietly gen double `frontierhat'=.
+        if `parameter_valid' & ("`method'"!="qle" | `qle_converged'==1) {
+            if "`fit_cet'"=="addi" | `shift'==0 {
+                quietly replace `frontierhat'=`fitvar'+`shift' if `touse'
+            }
+            else quietly replace `frontierhat'=exp(ln(`fitvar')+`shift') if `touse'
+            quietly count if `touse' & (missing(`frontierhat') | ("`fit_cet'"=="mult" & `frontierhat'<=0))
+            if r(N) {
+                di as error "frontierhat() is outside the representable range"
+                exit 498
+            }
+        }
+        label variable `frontierhat' "StoNED best-practice `frontier' frontier"
+    }
+
     label variable `generate' "StoNED efficiency score (`effective_method')"
     if "`inefficiency'" != "" {
         label variable `inefficiency' "StoNED E(u|z) (`effective_method')"
@@ -625,6 +674,12 @@ program define _stoned_fit, eclass sortpreserve
         ereturn scalar psl_ll_gain = `psl_ll_gain'
         ereturn scalar psl_boundary_tol = `psl_boundary_tol'
         ereturn local psl_selection "`psl_selection'"
+    }
+    if "`frontierhat'"!="" {
+        ereturn local frontierhat_var "`frontierhat'"
+        ereturn local fit_var "`fitvar'"
+        ereturn local fit_cet "`fit_cet'"
+        ereturn local fit_pair_status "`pair_status'"
     }
     ereturn local source_status "`source_status'"
     ereturn scalar stage1_converged = `stage1_converged'

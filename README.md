@@ -61,6 +61,17 @@ For VRS use `rts(vrs)` with the same cost option in both stages. Its experimenta
 solver fits positive, nondecreasing convex levels and can return error 430 if
 the log-fit error bound cannot be certified.
 
+The Finnish electricity example fits total expenditure (`TOTEX`) to energy
+supplied (`Energy`) for 89 firms under cost CRS. It reloads the saved log
+residuals and fitted costs, and reports a best-practice cost per unit of energy
+of 15.33750 and a mean BC efficiency score of 0.81376. From the
+repository root, run the following command with the CSV from
+`pystoned/data/` in the pyStoNED 0.7.3 distribution:
+
+```stata
+do examples/electricity_cost_crs.do "." "/path/to/electricityFirms.csv"
+```
+
 Scalar `stoned` defaults to method of moments with the Battese–Coelli
 conditional score, E[exp(−u) | z]. To reproduce the prior public default,
 specify `implementation(pystoned) outcome(y)`. Scripts passing `outcome()`

@@ -417,6 +417,9 @@ program define convnls, eclass sortpreserve
     quietly _datasignature `signature_resid', nonames
     local residual_signature "`r(datasignature)'"
     drop `signature_resid'
+    quietly _convnls_pairsig `generate' `fitted'
+    char `generate'[cnls_pair_signature] "`r(signature)'"
+    char `generate'[cnls_cet] "addi"
     char `generate'[cnls_schema] "1"
     char `generate'[cnls_version] "0.5.4"
     char `generate'[cnls_converged] "`mata_converged'"
