@@ -47,6 +47,18 @@ Native MOM and legacy methods need no Python. Public-reference QLE (including
 its `diagnose` row) and the sparse engine require separate optional environments;
 see [dependencies](DEPENDENCIES.txt).
 
+## Reproduce the editorial candidate bank comparison
+
+In a fresh Stata session, change to `examples/bank-review` and run
+`do table7_figure4.do "/absolute/path/to/new-output-folder"`.
+The script applies the scalar cost MM/BC estimator to four archived first-stage
+residual series for 135 bank-years. It exports Table 7 as CSV and Figure 4 as
+PDF and EPS. The columns refer to native Stata at tolerances 1e-4 and 1e-6,
+pyStoNED 0.7.3 CNLS with HiPO, and independent CVXPY with Clarabel.
+This example reproduces the editorial candidate under review from fitted
+residuals. See the [previous public source](https://github.com/renegade68/CNLS-StoNED-Stata/tree/338a855c00b0c9a37ab21fcc9e9052251684420a)
+for the software distributed before the scalar default changed.
+
 ## Interpretation
 
 Inspect first-stage convergence and second-stage validity/boundary diagnostics.

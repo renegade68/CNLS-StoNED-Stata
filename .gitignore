@@ -18,3 +18,8 @@
 !/examples/quickstart.do
 !/examples/electricity_ddf_qle.do
 **/__pycache__/
+!/examples/bank-review/
+/examples/bank-review/*
+!/examples/bank-review/bank_residuals.csv
+!/examples/bank-review/fig4_bank.do
+!/examples/bank-review/table7_figure4.do
