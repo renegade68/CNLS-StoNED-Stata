@@ -28,7 +28,7 @@
 {syntab:Required}
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
-{synopt:{opt cet(addi|mult)}}additive (default) or experimental multiplicative fit (production: one or two inputs, VRS or CRS; cost: one input, VRS or CRS){p_end}
+{synopt:{opt cet(addi|mult)}}additive (default) or experimental multiplicative fit (production: one or two inputs, VRS or CRS; cost: one input under VRS, one or two under CRS){p_end}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
 {synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
@@ -107,7 +107,7 @@ error 430 and preserves existing output variables.
 at the line's own site. Use {cmd:stoned eps, frontier(cost)} in the second stage.
 
 {pstd}
-With two strictly positive inputs, {cmd:inputs(x1 x2) cet(mult) rts(crs)}
+For production with two strictly positive inputs, {cmd:inputs(x1 x2) cet(mult) rts(crs)}
 fits output per unit of x1 as a function of x2/x1. The function is concave
 and nondecreasing, and each supporting line has a nonnegative intercept.
 In the original units, {cmd:_convnls_alpha} is zero and the two
@@ -117,6 +117,22 @@ the same ray share a fitted output per unit of x1 and each observation
 contributes to log RSS. Individual slopes can be nonunique, particularly
 when the sample contains only one ray. The solver checks the log-fit error
 bound and the supporting planes before saving estimates.
+
+{pstd}
+For a two-input multiplicative cost frontier, specify
+{cmd:inputs(x1 x2) cet(mult) frontier(cost) rts(crs)}.
+The outcome and both inputs must be strictly positive. The estimation sample
+may contain up to 32 distinct values of x2/x1. Repeated ratios count once
+toward this limit and each observation contributes to log RSS.
+Fitted cost per unit of x1 is convex and nondecreasing in x2/x1.
+The saved planes support cost from below. The two slopes are nonnegative
+and {cmd:_convnls_alpha} is zero.
+{cmd:e(n_knots)} counts the distinct ratios. {cmd:e(logfit_error_bound)}
+bounds the maximum absolute log fitted-cost error at the observed inputs.
+The fit must satisfy {cmd:tolerance()} (default 1e-7) and pass the support
+checks. If the solver cannot certify the fit, reaches {cmd:maxiter()}
+(default 2000), or encounters more than 32 ratios, it returns error 430
+and preserves existing output variables. See Example 11 below.
 
 {pstd}
 The production VRS mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
@@ -754,11 +770,30 @@ different extrapolations.
 {phang2}{stata display r(min):. display r(min)}{p_end}
 
 {pstd}
+{ul:Example 11: Two-input multiplicative cost CRS and cost efficiency}
+{pstd}
+Twenty observations share four input ratios. Within each ratio the five
+log shocks average to zero, so the fitted cost equals x1+x2 up to numerical
+error. The second command uses the fitted costs and log residuals to
+estimate cost efficiency and the cost frontier.
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set obs 20:. set obs 20}{p_end}
+{phang2}{stata generate double x1 = 2^mod(_n,3):. generate double x1 = 2^mod(_n,3)}{p_end}
+{phang2}{stata generate double x2 = x1*2^(floor((_n-1)/5)-1):. generate double x2 = x1*2^(floor((_n-1)/5)-1)}{p_end}
+{phang2}{stata generate double shock = cond(mod(_n,5)==0,.16,cond(mod(_n,5)==1,-.11,cond(mod(_n,5)==2,-.07,cond(mod(_n,5)==3,-.04,.06)))):. generate double shock = cond(mod(_n,5)==0,.16,cond(mod(_n,5)==1,-.11,cond(mod(_n,5)==2,-.07,cond(mod(_n,5)==3,-.04,.06))))}{p_end}
+{phang2}{stata generate double cost = (x1+x2)*exp(shock):. generate double cost = (x1+x2)*exp(shock)}{p_end}
+{phang2}{stata convnls cost, inputs(x1 x2) cet(mult) frontier(cost) rts(crs) fitted(f) generate(eps):. convnls cost, inputs(x1 x2) cet(mult) frontier(cost) rts(crs) fitted(f) generate(eps)}{p_end}
+{phang2}{stata display e(n_knots):. display e(n_knots)}{p_end}
+{phang2}{stata display e(logfit_error_bound):. display e(logfit_error_bound)}{p_end}
+{phang2}{stata stoned eps, frontier(cost) fitvar(f) generate(bc) frontierhat(best):. stoned eps, frontier(cost) fitvar(f) generate(bc) frontierhat(best)}{p_end}
+{phang2}{stata summarize bc best:. summarize bc best}{p_end}
+
+{pstd}
 {ul:Residual provenance for StoNED.}
 The generated residual stores CNLS version, frontier, RTS, original sample size,
 convergence and inner-solver status, stop reason, and a value signature as
 variable characteristics ({cmd:cnls_*}). These survive {cmd:save}/{cmd:use},
-{cmd:rename} and a full {cmd:clonevar}. An uncertified final iterate is still
+{cmd:rename} and a full {cmd:clonevar}. For additive fits, an uncertified final iterate is still
 returned by {cmd:convnls}, with convergence 0 recorded on the residual;
 {help stoned} refuses its use. Strict (1) and practical (2) certification remain
 distinct and both are supported by {cmd:stoned}.

@@ -10,8 +10,8 @@ program define _convnls_mult, eclass sortpreserve
     local frontier=lower("`frontier'")
     if "`frontier'"=="" local frontier production
     if !inlist("`frontier'", "production", "cost") | !inlist("`rts'", "vrs", "crs") error 198
-    if "`frontier'"=="cost" & `m'!=1 {
-        di as error "multiplicative cost CNLS requires one input"
+    if "`frontier'"=="cost" & "`rts'"=="vrs" & `m'!=1 {
+        di as error "multiplicative cost VRS requires one input"
         exit 198
     }
     if missing(`tolerance') | `tolerance'<=0 | missing(`maxiter') | `maxiter'<1 error 198
@@ -64,6 +64,10 @@ program define _convnls_mult, eclass sortpreserve
         if "`rts'"=="crs" {
             local solver _cnls_mult_crs2
             local version 0.5.4-mult2crs
+            if "`frontier'"=="cost" {
+                local solver _cmcost_crs2
+                local version 0.5.6-mult2costcrs
+            }
         }
     }
     foreach tmp of local temporary {
@@ -79,7 +83,8 @@ program define _convnls_mult, eclass sortpreserve
         `tolerance', `maxiter', "`stats'")
     if missing(`stats'[1,1]) {
         if `m'==2 & `stats'[1,2]==`maxiter' {
-            di as error "multiplicative fit reached maxiter() with log-fit error bound " %10.3g `stats'[1,4]
+            di as error "multiplicative fit reached maxiter()"
+            if !missing(`stats'[1,4]) di as error "log-fit error bound " %10.3g `stats'[1,4]
         }
         di as error "multiplicative fit failed its numerical checks; outputs were not saved"
         exit 430
@@ -1830,5 +1835,370 @@ void _cnls_mult_fit2(string scalar xv,string scalar yv,string scalar sample,stri
     if (hasmissing(values) | missing(quadcross(res,res))) return
     st_store(ix,tokens(out),values)
     st_matrix(stats,(quadcross(res,res),iter,k,bound,violation))
+}
+end
+
+version 16
+mata:
+mata set matastrict on
+// Two-input cost CRS solver. Coefficients of 1, r and max(r,t_j) are
+// respectively the final intercept, first slope and increases in slope.
+// Use any nonnegative combination of binding level-constraint normals.
+// During selection normalize columns for conditioning; recompute the final
+// residual with the original (rounded) normals and a componentwise allowance.
+// Lower bound on monotone least-squares loss. PAVA supplies only a trial
+// multiplier; dual feasibility is enforced before computing the bound.
+real scalar _cm_aff_iso_lb(real colvector y, real colvector uncertainty)
+{
+    real colvector fit,lambda,normal
+    real scalar n,dual,pad
+    n=rows(y)
+    fit=_cmcost_isotonic(y,J(n,1,1))
+    lambda=rowmax((runningsum(y-fit),J(n,1,0)))
+    lambda[n]=0
+    normal=lambda-(0\lambda[|1\n-1|])
+    dual=2*quadcross(normal,y)-quadcross(normal,normal)
+    pad=128*epsilon(1)*n*(1+max(abs(y))+max(lambda))^2*n
+    return(max((0,dual-2*quadcross(abs(normal),uncertainty)-pad)))
+}
+
+// Alternative for singleton sites on a positive affine face. Use exact
+// integer cross-products for adjacent ratio gaps; decline larger products.
+real scalar _cm_aff_bound(real matrix x,real colvector y,real scalar center,
+    real colvector f,real colvector m,real colvector lambda)
+{
+    real scalar n,j,k,eps,u,sse,mu,lower,den,term,ans
+    real colvector mx,fp,ep,qp,err,q,target,tpad,t,idx,width,h,lo,hi
+    real colvector normal,scale,both
+    n=rows(f); eps=epsilon(1); u=eps/2
+    if (n<3 | n>32 | min(x)<=0 | max(x)>2^26 | any(x:!=floor(x))) return(.)
+    if (lambda[1]!=0 | lambda[2]!=0 | min(lambda)<0) return(.)
+    t=x[,2]:/x[,1]
+    mx=8*u:*(1:+abs(y):+abs(ln(x[,1])):+abs(m):+abs(center):+abs(m:+center))
+    fp=16*u*f
+    err=ln(f)-m; q=err:/f
+    ep=mx+fp:/(f-fp)+8*u:*(1:+abs(ln(f)):+abs(m):+abs(err))
+    qp=ep:/(f-fp)+abs(err):*fp:/(f:*(f-fp))+4*u*abs(q)
+    target=ln(t)-m
+    tpad=mx+8*u:*(1:+abs(ln(t)):+abs(m):+abs(target))
+    sse=quadcross(abs(err)+ep,abs(err)+ep)*(1+16*eps*n)
+    width=J(n,1,.); idx=1::n
+    for (j=1;j<=n;j++) {
+        h=select(idx,idx:!=j)
+        lower=max((_cm_aff_iso_lb(m[h],mx[h]),_cm_aff_iso_lb(target[h],tpad[h])))
+        width[j]=sqrt(max((0,sse-lower))+32*eps*(1+sse+lower))
+    }
+    if (hasmissing(width) | max(width)>=1) return(.)
+    lo=exp(m-mx-width):*(1-16*eps)
+    hi=exp(m+mx+width):*(1+16*eps)
+    mu=min((1:-width):/(hi:^2))*(1-32*eps)
+    if (missing(mu) | mu<=0 | min(lo)<=0) return(.)
+    normal=scale=J(n,1,0)
+    for (j=2;j<n;j++) {
+        for (k=j-1;k<=j;k++) {
+            den=x[k+1,2]*x[k,1]-x[k,2]*x[k+1,1]
+            if (den<=0) return(.)
+            term=lambda[j+1]*((x[k,1]*x[k+1,1])/den)
+            if (k==j) term=-term
+            normal[k]=normal[k]+term
+            normal[k+1]=normal[k+1]-term
+            scale[k]=scale[k]+abs(term)
+            scale[k+1]=scale[k+1]+abs(term)
+        }
+    }
+    both=abs(q-normal)+qp+32*eps:*(abs(q)+scale)
+    ans=sqrt(quadcross(both,both))/(mu*min(lo))*(1+32*eps*n)
+    return(ans)
+}
+
+real scalar _cmcost_local_bound(real colvector t, real colvector coef,
+    real colvector f, real colvector m, real colvector w, real scalar inputscale, | real matrix affine_x, real colvector affine_y, real scalar center)
+{
+    real matrix A, U
+    real colvector q, residual, lambda, norms, weights, width, lo, hi, err, pad, binding, joint, trial
+    real scalar k,j,i,pass,increment,delta,mu,eps,margin
+    k=rows(t); eps=epsilon(1)
+    margin=128*eps*(k+sum(w)+1)*(1+inputscale+max(abs(m))+max(abs(ln(f))))
+    err=ln(f)-m
+    width=sqrt(quadcross(abs(err):+margin,w,abs(err):+margin):/w):+margin
+    lo=exp(m-width):*(1-margin); hi=exp(m+width):*(1+margin)
+    if (margin>=.01 | hasmissing(hi) | min(lo)<=0 | max(width)>=1) return(.)
+    mu=min(w:*(1:-width):/(hi:^2))*(1-margin)
+    q=w:*err:/f
+    A=J(k,k,0)
+    if (k>=2) {
+        // Final intercept: (t_k*f_(k-1)-t_(k-1)*f_k)/last spacing
+        delta=t[k]-t[k-1]
+        A[k-1,1]=t[k]/delta; A[k,1]=-t[k-1]/delta
+        A[1,2]=-1/(t[2]-t[1]); A[2,2]=-A[1,2]
+    }
+    for (j=3;j<=k;j++) {
+        i=j-1
+        A[i-1,j]=1/(t[i]-t[i-1])
+        A[i+1,j]=1/(t[i+1]-t[i])
+        A[i,j]=-A[i-1,j]-A[i+1,j]
+    }
+    // The zero vector is also an admissible normal. Each update is projected
+    // onto the nonnegative orthant, and only structurally binding faces enter.
+    norms=colmax(abs(A))'
+    U=A
+    for (j=1;j<=k;j++) {
+        if (norms[j]>0) U[,j]=A[,j]/norms[j]
+    }
+    residual=q; weights=J(k,1,0)
+    for (pass=1;pass<=4;pass++) {
+        for (j=1;j<=k;j++) {
+            if (coef[j]!=0 | norms[j]==0) continue
+            increment=quadcross(U[,j],residual)/quadcross(U[,j],U[,j])
+            increment=max((-weights[j],increment))
+            weights[j]=weights[j]+increment
+            residual=residual-increment*U[,j]
+        }
+    }
+    binding=selectindex((coef:==0):&(norms:>0))
+    if (rows(binding)>1) {
+        joint=qrsolve(U[,binding],q)
+        if (!hasmissing(joint)) {
+            joint=rowmax((joint,J(rows(joint),1,0)))
+            trial=q-U[,binding]*joint
+            if (quadcross(trial,trial)<quadcross(residual,residual)) {
+                weights[binding]=joint
+            }
+        }
+    }
+    lambda=J(k,1,0)
+    for (j=1;j<=k;j++) {
+        if (norms[j]>0) lambda[j]=max((0,weights[j]/norms[j]))
+    }
+    residual=q-A*lambda
+    pad=margin:*w:*(1:+abs(err)):/f + (16*k*eps):*(abs(q)+abs(A)*lambda)
+    delta=sqrt(quadcross(abs(residual)+pad,abs(residual)+pad))/(mu*min(lo))
+    if (args()==9 & k>=3) {
+        if (coef[1]>0 & coef[2]>0 & sum(coef:>0)==2 & min(w)==1 & max(w)==1) {
+            delta=min((delta,_cm_aff_bound(affine_x,affine_y,center,f,m,lambda)))
+        }
+    }
+    return(delta)
+}
+
+// Put the interpolating face first when grouped geometric means already
+// suggest a feasible cost curve. Scale each coefficient by its basis height.
+real scalar _cmcost_first_face(real colvector t, real colvector m)
+{
+    real colvector f, slope, contribution
+    real scalar k,j,threshold,mask
+    k=rows(t)
+    if (k==1) return(1)
+    f=exp(m)
+    slope=(f[|2\k|]-f[|1\k-1|]):/(t[|2\k|]-t[|1\k-1|])
+    contribution=J(k,1,0)
+    contribution[1]=f[k]-t[k]*slope[k-1]
+    contribution[2]=t[k]*slope[1]
+    for (j=3;j<=k;j++) contribution[j]=t[k]*(slope[j-1]-slope[j-2])
+    threshold=sqrt(epsilon(1))*max(f)
+    if (hasmissing(contribution) | min(contribution)<-threshold) return(0)
+    mask=0
+    for (j=1;j<=k;j++) {
+        if (contribution[j]>threshold) mask=mask+2^(j-1)
+    }
+    return(mask)
+}
+
+// Estimate a trial face by weighted least squares on levels. The weights
+// approximate squared log errors around the observed geometric means.
+real scalar _cmcost_noisy_face(real matrix B, real colvector m, real colvector w)
+{
+    real colvector target, scale, active, z, positions
+    real matrix design
+    real scalar mask, j, drop
+    target=exp(m)
+    scale=sqrt(w):/target
+    if (hasmissing(scale) | min(target)<=0) return(0)
+    design=B:*scale
+    active=1::cols(B)
+    while (rows(active)>0) {
+        z=qrsolve(design[,active],sqrt(w))
+        if (hasmissing(z)) return(0)
+        if (min(z)>=0) {
+            mask=0
+            for (j=1;j<=rows(z);j++) {
+                if (z[j]>sqrt(epsilon(1))*max(target)) mask=mask+2^(active[j]-1)
+            }
+            return(mask)
+        }
+        positions=1::rows(z)
+        drop=selectindex(z:==min(z))[1]
+        active=select(active,positions:!=drop)
+    }
+    return(0)
+}
+
+// At the first feasible restricted fit, try one excluded coefficient with
+// negative directional derivative of the actual log least-squares loss.
+real scalar _cmcost_reentry(real matrix B, real colvector active, real colvector z,
+    real colvector m, real colvector w, real scalar first)
+{
+    real colvector f, q, gradients, uncertainty
+    real scalar j, score, best, next
+    if (min(z)<0 | hasmissing(z)) return(0)
+    f=B[,active]*z
+    if (min(f)<=0 | hasmissing(f)) return(0)
+    q=w:*(ln(f)-m):/f
+    gradients=quadcross(B,q)
+    uncertainty=128*epsilon(1)*rows(B)*quadcross(B,w:*(1:+abs(ln(f)):+abs(m)):/f)
+    best=0; next=0
+    for (j=1;j<=cols(B);j++) {
+        if (mod(floor(first/2^(j-1)),2)) continue
+        if (gradients[j]>=-uncertainty[j]) continue
+        score=-gradients[j]/sqrt(quadcross(B[,j]:/f,w,B[,j]:/f))
+        if (score<. & score>best) {
+            best=score
+            next=first+2^(j-1)
+        }
+    }
+    return(next)
+}
+
+void _cmcost_crs2(string scalar xv,string scalar yv,string scalar sample,
+    string scalar out,real scalar tol,real scalar maxit,string scalar stats)
+{
+    real matrix x,G,B,D,H,planes,P
+    real colvector ix,r,t,obs,y,m,w,z,f,g,gr,delta,cand,fc,err,lo,hi,radius
+    real colvector coef,norms,active,group,level,res,noise,a,b,fitted
+    real scalar n,k,i,j,mask,first,boundary,second,repair,third,last_boundary,drop,order_index,it,step,mu,bound,center
+    real scalar alpha,kept,viol,pad,actual
+    st_matrix(stats,J(1,5,.))
+    ix=selectindex(st_data(.,sample))
+    x=st_data(ix,tokens(xv))
+    r=x[,2]:/x[,1]
+    if (hasmissing(r) | min(r)<=0) return
+    obs=order(r,1)
+    ix=ix[obs]; x=x[obs,.]; r=r[obs]
+    G=panelsetup(r,1); t=r[G[,1]]; k=rows(t); n=rows(ix)
+    if (k>32) {
+        errprintf("two-input multiplicative cost CRS supports at most 32 distinct input ratios (x2/x1)\n")
+        return
+    }
+    y=ln(st_data(ix,yv))
+    noise=y-ln(x[,1])
+    center=mean(noise)
+    m=w=J(k,1,0); group=J(n,1,0)
+    for (i=1;i<=k;i++) {
+        m[i]=mean(noise[|G[i,1]\G[i,2]|])-center
+        w[i]=G[i,2]-G[i,1]+1
+        group[|G[i,1]\G[i,2]|]=J(w[i],1,i)
+    }
+    B=J(k,k,1)
+    if (k>1) B[,2]=t
+    for (j=3;j<=k;j++) B[,j]=rowmax((t,J(k,1,t[j-1])))
+    norms=colmax(B)'
+    B=B:/norms'
+    if (rank(B)<k) return
+    it=0
+    first=_cmcost_first_face(t,m)
+    if (!first) first=_cmcost_noisy_face(B,m,w)
+    boundary=0; second=0; repair=0; third=0; last_boundary=0
+    for (order_index=-5;order_index<2^k;order_index++) {
+        if (order_index==-5) mask=first
+        else if (order_index==-4) mask=boundary
+        else if (order_index==-3) mask=second
+        else if (order_index==-2) mask=repair
+        else if (order_index==-1) mask=third
+        else if (order_index==0) mask=last_boundary
+        else mask=order_index
+        if (mask==0 | (order_index>0 & (mask==first | mask==boundary | mask==second | mask==repair | mask==third | mask==last_boundary))) continue
+        active=selectindex(mod(floor(mask:/(2:^(0::k-1))),2))
+        D=B[,active]; z=J(rows(active),1,1/rows(active))
+        for (step=1;step<=50;step++) {
+            it++
+            if (it>maxit) {
+                st_matrix(stats,(.,maxit,k,.,.))
+                return
+            }
+            f=D*z
+            if (hasmissing(f) | min(f)<=0) break
+            err=ln(f)-m
+
+            if (min(z)>=-1e-13) {
+                coef=J(k,1,0)
+                coef[active]=rowmax((z,J(rows(z),1,0)))
+                fc=B*coef
+                err=ln(fc)-m
+                radius=sqrt(quadcross(err,w,err):/w)
+                lo=exp(m-radius); hi=exp(m+radius)
+                if (!hasmissing(hi) & min(lo)>0 & max(radius)<1) {
+                    mu=min(w:*(1:-radius):/(hi:^2))
+                    bound=_cmcost_local_bound(t,coef,fc,m,w,max((abs(y)\abs(ln(x[,1])))),x,y,center)
+                    if (bound<=tol) {
+                        coef=coef:/norms*exp(center)
+                        a=J(k,1,coef[1]); b=J(k,1,0)
+                        if (k>1) b=b:+coef[2]
+                        for (j=3;j<=k;j++) {
+                            a=a:+(t:<t[j-1])*coef[j]*t[j-1]
+                            b=b:+(t:>=t[j-1])*coef[j]
+                        }
+                        planes=(a,b)
+                        level=x[,1]:*a[group,1]+x[,2]:*b[group,1]
+                        if (hasmissing(level) | min(level)<=0) return
+                        actual=max(abs((ln(level)-ln(x[,1]):-center)-ln(fc[group,1])))
+                        bound=bound+actual
+                        if (bound>tol) return
+                        P=(J(k,1,1),t)*planes'
+                        fitted=a+t:*b
+                        viol=max(rowmax(P)-fitted)
+                        if (missing(viol) | viol>128*epsilon(1)*max(fitted)*k) return
+                        res=y-ln(level)
+                        st_store(ix,tokens(out),(res,level,J(n,1,0),planes[group,.]))
+                        st_matrix(stats,(quadcross(res,res),it,k,bound,viol))
+                        return
+                    }
+                }
+            }
+            err=ln(f)-m
+            g=quadcross(D,w:*err:/f)
+            H=quadcross(D,w:/(f:^2),D)
+            delta=-qrsolve(H,g)
+            if (hasmissing(delta) | max(abs(D*delta):/f)<1e-14) break
+            alpha=1; kept=0
+            while (alpha>=2^-30) {
+                cand=z+alpha*delta; fc=D*cand
+                if (min(fc)>0 & !hasmissing(fc)) {
+                    // Evaluate loss change directly near the minimizer.
+                    gr=ln1p((D*(cand-z)):/f)
+                    if (quadcross(gr,w,2*err+gr)<0) {
+                        z=cand; kept=1; break
+                    }
+                }
+                alpha=alpha/2
+            }
+            if (!kept) break
+        }
+        // A negative slope increment makes this restricted fit infeasible.
+        // Drop one coefficient and fit the remaining levels again before
+        // testing directions of reentry from the boundary.
+        if (order_index==-5 & !hasmissing(z) & min(z)<-1e-13 & rows(z)>1) {
+            drop=active[selectindex(z:==min(z))[1]]
+            boundary=mask-2^(drop-1)
+        }
+        else if (order_index==-5 | order_index==-4) {
+            second=_cmcost_reentry(B,active,z,m,w,mask)
+            if (second==first) second=0
+        }
+        if (order_index==-3 & !hasmissing(z) & min(z)<-1e-13 & rows(z)>1) {
+            drop=active[selectindex(z:==min(z))[1]]
+            repair=mask-2^(drop-1)
+            if (repair==first | repair==boundary) repair=0
+        }
+        else if (order_index==-3 | order_index==-2) {
+            third=_cmcost_reentry(B,active,z,m,w,mask)
+            if (third==second) third=0
+            if (third==first | third==boundary) third=0
+        }
+        if (order_index==-1 & !hasmissing(z) & min(z)<-1e-13 & rows(z)>1) {
+            drop=active[selectindex(z:==min(z))[1]]
+            last_boundary=mask-2^(drop-1)
+            if (last_boundary==first | last_boundary==second | last_boundary==boundary | last_boundary==repair) last_boundary=0
+        }
+    }
 }
 end

@@ -93,8 +93,9 @@ requires explicit {cmd:cet(mult)}. KDE, DDF-specific projected outcomes,
 and the public frontier-envelope method are outside this command's new scope.
 
 {pstd}
-For a one-input multiplicative VRS or CRS cost fit, pass its saved log residual to
-{cmd:stoned eps, frontier(cost)} for MM/BC scoring.
+For multiplicative cost fits with one input (VRS or CRS) or two inputs (CRS),
+pass the saved log residual to {cmd:stoned eps, frontier(cost)} for MM/BC
+scoring. Example 11 in {help convnls} runs both stages for two cost inputs.
 
 {title:Best-practice frontier at the observed inputs}
 {pstd}

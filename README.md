@@ -65,6 +65,13 @@ shows the certified upper bound on absolute log fitted-cost error at the observe
 If the solver cannot meet `tolerance()`, it returns error 430 and preserves
 existing output variables.
 
+For experimental two-input multiplicative cost CRS, use
+`convnls cost, inputs(x1 x2) cet(mult) frontier(cost) rts(crs) fitted(f) generate(eps)`.
+The cost and both inputs must be positive. The estimation sample may have up to
+32 distinct input ratios (x2/x1), including repeated observations at each ratio.
+Example 11 in the `convnls` help runs the fit and scores cost efficiency with
+`stoned eps, frontier(cost) fitvar(f) frontierhat(best) generate(bc)`.
+
 The Finnish electricity example fits total expenditure (`TOTEX`) to energy
 supplied (`Energy`) for 89 firms under cost CRS. It reloads the saved log
 residuals and fitted costs, and reports a best-practice cost per unit of energy
