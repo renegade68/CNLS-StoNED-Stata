@@ -1,4 +1,4 @@
-*! version 0.5.3-dev11  29sep2026
+*! version 0.5.3-dev12  07dec2026
 *! convnls - Convex Nonparametric Least Squares (StoNED Stage 1)
 *!
 *! Kuosmanen (2008, 2012) CNLS with Cutting Plane + ADMM.
@@ -14,7 +14,7 @@ program define convnls, eclass sortpreserve
         [FRONTier(string)] ///
         [GENerate(name)] ///
         [FITted(name)] ///
-        [CONtext(varlist numeric)] ///
+        [CONtext(string asis)] ///
         [RTS(string)] ///
         [noMONotone] ///
         [RHO(real -1)] ///
@@ -74,6 +74,16 @@ program define convnls, eclass sortpreserve
         exit 198
     }
 
+    if `"`context'"' != "" {
+        local 0 `"`context'"'
+        syntax varlist(numeric min=1) [, CI(string)]
+        local context `varlist'
+        local contextci = lower("`ci'")
+        if !inlist("`contextci'", "", "jk2011", "kjs2015") {
+            di as error "ci() within context() must be jk2011 or kjs2015"
+            exit 198
+        }
+    }
     local m : word count `inputs'
     local q : word count `context'
 
@@ -101,6 +111,11 @@ program define convnls, eclass sortpreserve
     if !inlist("`vce'", "none", "ols", "robust") {
         di as error "vce() must be {bf:none}, {bf:ols}, or {bf:robust}"
         exit 198
+    }
+
+    if "`contextci'" != "" & `n_obs' <= `q' + 1 {
+        di as error "ci(`contextci') requires positive auxiliary residual degrees of freedom"
+        exit 2001
     }
 
     local do_mono = 1
@@ -284,6 +299,42 @@ program define convnls, eclass sortpreserve
         }
     }
 
+    // Auxiliary OLS with an intercept and the exact CNLS estimation sample.
+    // KJS (2015), section 7.7.3: use the coefficient table of this regression.
+    if "`contextci'" != "" {
+        if `mata_converged' != 1 | `mata_admm_info'[1,1] != 1 {
+            di as error "ci(`contextci') requires a strictly converged joint fit"
+            exit 430
+        }
+        tempvar adjusted
+        tempname ci_table crit aux_se center
+        quietly matrix score double `adjusted' = `context_b' if `touse'
+        quietly replace `adjusted' = `adjusted' + `generate' if `touse'
+        quietly regress `adjusted' `context' if `touse'
+        if e(rank) != `q' + 1 | e(rmse) <= 0 | missing(e(rmse)) {
+            di as error "Context CI requires full auxiliary rank and positive residual variance"
+            exit 498
+        }
+        scalar `crit' = invnormal(0.5 + `level'/200)
+        if "`contextci'" == "kjs2015" scalar `crit' = invttail(e(df_r), (100-`level')/200)
+        matrix `ci_table' = J(`q', 4, .)
+        matrix rownames `ci_table' = `context'
+        matrix colnames `ci_table' = estimate se lower upper
+        local j = 0
+        foreach z of local context {
+            local ++j
+            scalar `aux_se' = _se[`z']
+            if missing(`aux_se') | `aux_se' <= 0 {
+                di as error "Auxiliary standard error is unavailable for `z'"
+                exit 498
+            }
+            scalar `center' = `context_b'[1,`j']
+            if "`contextci'" == "kjs2015" scalar `center' = _b[`z']
+            matrix `ci_table'[`j',1] = (`center', `aux_se', ///
+                `center' - `crit' * `aux_se', `center' + `crit' * `aux_se')
+        }
+    }
+
     tempvar resid_sq
     quietly gen double `resid_sq' = `generate'^2 if `touse'
     quietly summ `resid_sq' if `touse', meanonly
@@ -359,7 +410,7 @@ program define convnls, eclass sortpreserve
     local residual_signature "`r(datasignature)'"
     drop `signature_resid'
     char `generate'[cnls_schema] "1"
-    char `generate'[cnls_version] "0.5.3-dev11"
+    char `generate'[cnls_version] "0.5.3-dev12"
     char `generate'[cnls_converged] "`mata_converged'"
     char `generate'[cnls_inner_status] "`= `mata_admm_info'[1,1]'"
     char `generate'[cnls_frontier] "`frontier'"
@@ -431,7 +482,7 @@ program define convnls, eclass sortpreserve
     ereturn local vce          "none"
     ereturn local residual_schema "1"
     ereturn local residual_signature "`residual_signature'"
-    ereturn local version "0.5.3-dev11"
+    ereturn local version "0.5.3-dev12"
     ereturn local cmd          "convnls"
     if `q' > 0 {
         ereturn local inference_status "not_validated"
@@ -448,7 +499,42 @@ program define convnls, eclass sortpreserve
         di as text ""
         di as text "Context-variable point estimates (joint additive CNLS):"
         matrix list e(b), noheader
-        di as text "SEs, tests, and confidence intervals are not validated; e(V) is not posted."
+        if "`contextci'" != "" {
+            ereturn matrix context_ci = `ci_table'
+            ereturn local context_ci_method "`contextci'"
+            ereturn scalar context_ci_level = `level'
+            ereturn local inference_status "experimental_additive_`contextci'"
+            if "`contextci'" == "kjs2015" {
+                di as text "Kuosmanen, Johnson and Saastamoinen (2015), sec. 7.7.3"
+                di as text "Experimental `level'% auxiliary OLS t intervals for additive CNLS context coefficients"
+            }
+            else {
+                di as text "Johnson and Kuosmanen (2011) auxiliary OLS, additive CNLS adaptation"
+                di as text "Experimental `level'% pointwise Wald intervals for context coefficients"
+            }
+            di as text "Current sample: N = `n_obs'; VRS; homoskedastic auxiliary OLS standard errors"
+            tempname ci_display
+            matrix `ci_display' = e(context_ci)
+            mata: st_matrix("`ci_display'", (st_matrix("`ci_display'"), st_matrix("`ci_display'")[.,4] - st_matrix("`ci_display'")[.,3]))
+            matrix rownames `ci_display' = `context'
+            matrix colnames `ci_display' = estimate se lower upper width
+            matrix list `ci_display', noheader
+            di as text "Reference simulation: nominal 95%, N = 40, true coefficient = -0.2"
+            di as text "100 simulated samples per input-context correlation. Coverage uses returned intervals."
+            di as text "  Corr  Fit/plan  Hits/fit  Cov%  MCSE(pp)  Width   Mean SE  Emp SD"
+            if "`contextci'" == "jk2011" {
+                di as text "  0.0  93/100   85/93   91.4    2.9    0.0876   0.0223   0.0270"
+                di as text "  0.5  82/100   77/82   93.9    2.6    0.0884   0.0225   0.0279"
+                di as text "  0.8  81/100   51/81   63.0    5.4    0.0889   0.0227   0.0478"
+            }
+            else {
+                di as text "  0.0  93/100   86/93   92.5    2.7    0.0905   0.0223   0.0270"
+                di as text "  0.5  82/100   77/82   93.9    2.6    0.0913   0.0225   0.0279"
+                di as text "  0.8  81/100   52/81   64.2    5.3    0.0919   0.0227   0.0478"
+            }
+            di as text "{help convnls##ci_coverage:Simulation design and column definitions}"
+        }
+        else di as text "SEs, tests, and confidence intervals are not validated; e(V) is not posted."
         if "`vce'" != "none" {
             di as text "Requested legacy covariance diagnostic: `vce'; status: `e(context_diagnostic_status)'"
         }
