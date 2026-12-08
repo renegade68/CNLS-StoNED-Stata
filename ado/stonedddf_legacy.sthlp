@@ -37,6 +37,11 @@ This does not add CRS, inference, a new likelihood optimizer or a general speed 
 {p 4 4 2}
 Run immediately after {cmd:cnlsddf}, using its entire {cmd:e(sample)} (at least
 three observations). No varlist, weights, {cmd:if}, or {cmd:in} are accepted.
+{cmd:outsample} extends the shifted distance, conditional u and v, and optional frontier and noise-adjusted targets
+to complete held-out observations using saved first-stage planes.
+See {help stonedddf} for syntax, returned counts and an example.
+
+{p 4 4 2}
 The default method is {cmd:mm}. The default {cmd:generate()} prefix is {cmd:_stonedddf}.
 All outputs are double precision and missing outside the estimation sample.
 
@@ -161,11 +166,26 @@ Neither failure falls back silently to MM or changes requested output variables.
 {p 4 4 2}
 Scalars: {cmd:r(N)}, {cmd:r(sigma_u)}, {cmd:r(sigma_v)}, {cmd:r(mu)},
 {cmd:r(mean_distance)}, {cmd:r(frontier_shift)}, {cmd:r(m2)}, {cmd:r(m3)},
-{cmd:r(boundary)}, {cmd:r(target_negative)}, {cmd:r(noise_negative)}.
+{cmd:r(skewness)}, {cmd:r(boundary)}, {cmd:r(target_negative)}, {cmd:r(noise_negative)}.
 The last two count flagged observations, or are missing when the respective
 outputs were not requested. Boundary codes: 0 interior, 1 wrong skew,
 2 zero skew, 4 likelihood normal boundary. Code 3 is reserved for historical results;
 this candidate rejects zero variance instead of returning it.
+
+{p 4 4 2}
+{cmd:r(skewness)} reports the standardized third central moment of the
+production residual (minus the fitted distance), using divisor N.
+For MM, a positive or zero third central moment selects the zero inefficiency
+scale. For PSL and QLE, the mean log likelihood determines this boundary.
+A sample can select zero even when the population inefficiency scale is positive.
+
+{p 4 4 2}
+A positive {cmd:r(sigma_u)} can also arise when the population scale is zero.
+For example, with symmetric noise alone, sampling variation can yield a
+negative third central moment and a positive MM estimate. The sign of the
+estimate alone gives no p-value for the null hypothesis that the scale is zero.
+In simulations, count positive estimates, zero estimates, and failed fits
+separately. A rejection rate requires a specified test and significance level.
 
 {p 4 4 2}
 Macros: {cmd:r(cmd)} = stonedddf, {cmd:r(method)} = mm, psl, or qle,

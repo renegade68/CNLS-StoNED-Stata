@@ -2,8 +2,17 @@
 *! Distance-aware normal/half-normal MM, PSL and QLE postestimation for certified cnlsddf.
 program define _stonedddf_legacy, rclass sortpreserve
     version 16.0
-    syntax , [GENerate(name) TARgets(name) NOISEAdjusted(name) REPLACE ///
-        METHOD(string) MAXiter(integer 200) LTOLerance(real 1e-8)]
+    syntax , [GENerate(name) TARgets(name) NOISEAdjusted(name) OUTSample SDMINNorm(string) REPLACE ///
+        METHOD(string) MAXiter(integer 200) LTOLerance(real 1e-8) QLECompare(varname numeric) QLEPair(name)]
+    // Internal diagnose call in the same ado namespace as the likelihood kernel.
+    if "`qlecompare'"!="" {
+        tempname comparison
+        mata: st_matrix("`comparison'", _stonedddf_qle_comparison( ///
+            select(st_data(.,"`qlecompare'"),st_data(.,"`qlecompare'"):<.), st_matrix("`qlepair'")[1,1], ///
+            st_matrix("`qlepair'")[1,2], `ltolerance', `maxiter'))
+        return matrix comparison=`comparison'
+        exit
+    }
     if "`method'"=="" local method mm
     local method=lower("`method'")
     if !inlist("`method'","mm","psl","qle") {
@@ -14,9 +23,13 @@ program define _stonedddf_legacy, rclass sortpreserve
         di as error "maxiter() must be positive; ltolerance() must be in (0, .001]"
         exit 198
     }
-    if "`e(cmd)'"!="cnlsddf" | "`e(rts)'"!="vrs" {
+    if !inlist("`e(cmd)'", "cnlsddf", "cnlsddf_pilot") | "`e(rts)'"!="vrs" {
         di as error "stonedddf requires the current cnlsddf VRS estimation results"
         exit 301
+    }
+    if "`e(cmd)'"=="cnlsddf_pilot" & "`e(resid_var)'"=="" {
+        di as error "refit cnlsddf_pilot with residual() for decomposition"
+        exit 459
     }
     if e(converged)!=1 {
         di as error "cnlsddf did not certify convergence; refit before decomposition"
@@ -116,6 +129,31 @@ program define _stonedddf_legacy, rclass sortpreserve
     tempname results likelihood profile
     mata: _stonedddf_run("`touse'", "`inputs'", "`outputs'", "`distance'", "`residual'", ///
         "`temporary'", ("`targets'"!=""), ("`noiseadjusted'"!=""), "`results'", "`method'", `ltolerance', `maxiter', "`likelihood'", "`profile'")
+    local n_out 0
+    local negative_out .
+    local noise_out .
+    if "`outsample'"!="" {
+        tempvar first hold
+        local planes
+        if `"`sdminnorm'"'!="" local planes sdminnorm("`sdminnorm'")
+        quietly cnlsddf_p double `first' if !`touse', distance `planes'
+        quietly gen byte `hold'=!`touse' & !missing(`first')
+        quietly count if `hold'
+        local n_out=r(N)
+        if `n_out' {
+            tempname outcounts
+            mata: st_matrix("`outcounts'", _stonedddf_scores("`hold'", "`inputs'", "`outputs'", ///
+                st_data(.,"`first'","`hold'") :+ st_matrix("`results'")[1,6], ///
+                st_matrix("`results'")[1,2], st_matrix("`results'")[1,3], "`temporary'", ///
+                ("`targets'"!=""), ("`noiseadjusted'"!="")))
+            local negative_out=`outcounts'[1,1]
+            local noise_out=`outcounts'[1,2]
+        }
+        else {
+            if "`targets'"!="" local negative_out 0
+            if "`noiseadjusted'"!="" local noise_out 0
+        }
+    }
     // Automatic restore on any later error also restores types, labels and characteristics.
     preserve
     // No destination is changed until all parameters and generated values are finite.
@@ -136,11 +174,16 @@ program define _stonedddf_legacy, rclass sortpreserve
             label variable ``prefix''_negative "Any negative projected quantity (no clipping)"
         }
     }
-    local names N sigma_u sigma_v mu mean_distance frontier_shift m2 m3 boundary target_negative noise_negative
+    local names N sigma_u sigma_v mu mean_distance frontier_shift m2 m3 boundary target_negative noise_negative skewness
     local j=0
     foreach name of local names {
         local ++j
         return scalar `name'=`results'[1,`j']
+    }
+    if "`outsample'"!="" {
+        return scalar N_out=`n_out'
+        return scalar noise_negative_out=`noise_out'
+        return scalar target_negative_out=`negative_out'
     }
     return local source_status "ddf_rows_verified"
     return local source_schema "`e(source_schema)'"
@@ -166,7 +209,13 @@ program define _stonedddf_legacy, rclass sortpreserve
     return local noiseadjusted "`noiseadjusted'"
     di as text "Directional StoNED (`method'): sigma_u=" as result %10.6g `results'[1,2] ///
         as text "  sigma_v=" as result %10.6g `results'[1,3] as text "  (`sd_status')"
-    if `results'[1,9]>0 di as text "Boundary fit: this is not evidence that all units are efficient."
+    di as text "Sample skewness of production residual (-d) = " as result %10.5g `results'[1,12]
+    if "`sd_status'"=="wrong_skew" di as text "MM selected sigma_u=0 because the sample third central moment is positive."
+    if "`sd_status'"=="zero_skew" di as text "MM selected sigma_u=0 because the sample third central moment is zero."
+    if "`sd_status'"=="normal_boundary" {
+        di as text "The gain over sigma_u=0 in mean log likelihood is within the boundary tolerance."
+    }
+    if `results'[1,9]>0 di as text "The sample supports a boundary fit; individual inefficiency remains uncertain."
     if `results'[1,10]>0 & `results'[1,10]<. di as text "Negative frontier target quantities: " as result `results'[1,10]
     if `results'[1,11]>0 & `results'[1,11]<. di as text "Negative noise-adjusted quantities: " as result `results'[1,11]
     restore, not
@@ -350,7 +399,8 @@ real rowvector _stonedddf_refine(real scalar left, real scalar right,
 }
 
 real rowvector _stonedddf_likelihood(real colvector d, string scalar method,
-    real scalar tol, real scalar maxiter, real rowvector diag, real matrix grid)
+    real scalar tol, real scalar maxiter, real rowvector diag, real matrix grid,
+    | real scalar supplied_residual)
 {
     real colvector r, agrid
     real scalar ds, dm, sd, m2, m3, top, i, evaluations, iters, bestf, bestangle, bestk
@@ -363,8 +413,15 @@ real rowvector _stonedddf_likelihood(real colvector d, string scalar method,
         errprintf("Zero residual variance: likelihood scale has no finite maximizer.\n")
         _error(498)
     }
-    dm=mean(d/ds)*ds
-    r=dm/ds:-d/ds
+    if (args()==6) {
+        dm=mean(d/ds)*ds
+        r=dm/ds:-d/ds
+    }
+    else {
+        if (supplied_residual!=1 | method!="qle") _error(198)
+        dm=0
+        r=d/ds
+    }
     sd=sqrt(mean(r:^2))*ds
     if (sd<=0 | missing(sd)) {
         errprintf("Zero/invalid residual variance: likelihood is not identified.\n")
@@ -435,38 +492,37 @@ real rowvector _stonedddf_likelihood(real colvector d, string scalar method,
     return((su,sv,mu,dm,mu-dm,m2,m3,boundary))
 }
 
-void _stonedddf_run(string scalar sample, string scalar inputs, string scalar outputs,
-    string scalar distance, string scalar residual, string scalar destinations,
-    real scalar targets, real scalar noiseadjusted, string scalar result,
-    string scalar method, real scalar tol, real scalar maxiter, string scalar diagnostics, string scalar gridname)
+// Compare two ratios using the identical supplied public residual and QLE scale.
+real rowvector _stonedddf_qle_comparison(real colvector eps, real scalar su,
+    real scalar sv, real scalar tol, real scalar maxiter)
 {
-    real colvector d, r, D, z, u, v, bad
-    real matrix X, Y, out, projected, grid
-    real rowvector gx, gy, mm, diag
-    real scalar n, rss, tn, nn, ds, gap, meanold
-    string rowvector statuses
-    d=st_data(.,distance,sample)
-    r=st_data(.,residual,sample)
-    n=rows(d)
-    ds=max((1,max(abs(d))))
-    gap=max(abs(d/ds+r/ds))
-    rss=sum(d:^2,1)
-    meanold=st_numscalar("e(mean_distance)")
-    if (hasmissing((gap,rss,meanold)) | gap>1e-12 |
-        abs(rss-st_numscalar("e(rss)"))>1e-12*max((1,rss)) |
-        abs(mean(d/ds)-meanold/ds)>1e-12) {
-        errprintf("Stage-one distance/residual diagnostics changed; refit cnlsddf.\n")
-        _error(459)
-    }
-    if (method=="mm") mm=_stonedddf_mm(d)
-    else {
-        mm=_stonedddf_likelihood(d,method,tol,maxiter,diag,grid)
-        st_matrix(diagnostics,diag)
-        st_matrix(gridname,grid)
-    }
-    D=(d:-mm[4]):+mm[3]
+    real rowvector fit, diag, atpub, atzero
+    real matrix grid
+    real colvector r
+    real scalar n, evaluations, gain, pubgain, ratio
+    diag=.; grid=.; evaluations=0
+    fit=_stonedddf_likelihood(eps,"qle",tol,maxiter,diag,grid,1)
+    r=eps/max(abs(eps))
+    r=r/sqrt(mean(r:^2))
+    n=rows(eps)
+    atzero=_stonedddf_profile(0,r,0,tol,maxiter,evaluations)
+    ratio=su/sv
+    atpub=_stonedddf_profile(atan(ratio),r,0,tol,maxiter,evaluations)
+    pubgain=n*(atzero[1]-atpub[1])
+    gain=diag[1]-diag[8]
+    return((0,ratio,fit[1]/fit[2],pubgain,gain,gain-pubgain))
+}
+
+real rowvector _stonedddf_scores(string scalar sample, string scalar inputs, string scalar outputs,
+    real colvector D, real scalar su, real scalar sv, string scalar destinations,
+    real scalar targets, real scalar noiseadjusted)
+{
+    real colvector z, u, v, bad
+    real matrix X, Y, out, projected
+    real rowvector gx, gy
+    real scalar tn, nn
     z=-D
-    u=_stonedddf_posterior(z,mm[1],mm[2])
+    u=_stonedddf_posterior(z,su,sv)
     v=z+u
     out=(u,v,D)
     tn=nn=.
@@ -488,9 +544,48 @@ void _stonedddf_run(string scalar sample, string scalar inputs, string scalar ou
         nn=sum(bad)
         out=(out,projected,bad)
     }
-    if (hasmissing(out) | hasmissing(mm)) _error(498)
+    if (hasmissing(out)) _error(498)
     st_store(.,tokens(destinations),sample,out)
-    st_matrix(result,(n,mm,tn,nn))
+    return((tn,nn))
+}
+
+void _stonedddf_run(string scalar sample, string scalar inputs, string scalar outputs,
+    string scalar distance, string scalar residual, string scalar destinations,
+    real scalar targets, real scalar noiseadjusted, string scalar result,
+    string scalar method, real scalar tol, real scalar maxiter, string scalar diagnostics, string scalar gridname)
+{
+    real colvector d, r, D
+    real matrix grid
+    real rowvector mm, diag, counts
+    real scalar n, rss, ds, gap, meanold
+    string rowvector statuses
+    d=st_data(.,distance,sample)
+    r=st_data(.,residual,sample)
+    n=rows(d)
+    ds=max((1,max(abs(d))))
+    gap=max(abs(d/ds+r/ds))
+    rss=sum(d:^2,1)
+    meanold=st_numscalar("e(mean_distance)")
+    if (hasmissing((gap,rss,meanold)) | gap>1e-12 |
+        abs(rss-st_numscalar("e(rss)"))>1e-12*max((1,rss)) |
+        abs(mean(d/ds)-meanold/ds)>1e-12) {
+        errprintf("Stage-one distance/residual diagnostics changed; refit cnlsddf.\n")
+        _error(459)
+    }
+    if (method=="mm") mm=_stonedddf_mm(d)
+    else {
+        mm=_stonedddf_likelihood(d,method,tol,maxiter,diag,grid)
+        st_matrix(diagnostics,diag)
+        st_matrix(gridname,grid)
+    }
+    if (hasmissing(mm)) _error(498)
+    D=(d:-mm[4]):+mm[3]
+    counts=_stonedddf_scores(sample,inputs,outputs,D,mm[1],mm[2],destinations,targets,noiseadjusted)
+    // Standardize centered production residuals before cubing to preserve their scale.
+    r = d/max(abs(d))
+    r = mean(r) :- r
+    r = r/sqrt(mean(r:^2))
+    st_matrix(result,(n,mm,counts,mean(r:^3)))
     statuses=("interior","wrong_skew","zero_skew","zero_variance","normal_boundary")
     st_local("sd_status",statuses[mm[8]+1])
 }

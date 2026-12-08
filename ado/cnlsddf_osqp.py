@@ -9,8 +9,10 @@ import argparse
 import contextlib
 import csv
 from dataclasses import dataclass
+from fractions import Fraction
 import io
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -36,6 +38,11 @@ def sparse_bytes(a):
     return a.data.nbytes + a.indices.nbytes + a.indptr.nbytes
 
 
+def exact_dot(x, y):
+    """Dot product of the actual binary64 coordinates and coefficients."""
+    return sum(Fraction.from_float(a) * Fraction.from_float(b) for a, b in zip(x, y))
+
+
 @dataclass
 class Problem:
     X: np.ndarray
@@ -51,6 +58,8 @@ class Problem:
     P: sparse.csc_matrix
     linear: np.ndarray
     W: np.ndarray
+    center: np.ndarray
+    center_inactive: bool
 
     @property
     def n(self): return self.X.shape[0]
@@ -64,12 +73,19 @@ class Problem:
         slopes[:, self.free] = t[:, 1:]
         slopes[:, self.pivot] = (1 - slopes[:, self.free] @ self.a[self.free]) / self.a[self.pivot]
         coef = np.column_stack((t[:, 0], slopes / self.scales))
-        distance = np.sum(self.W * coef, axis=1)
+        if self.center_inactive:
+            distance = self.Z @ theta + self.offset
+            # Round the intercept once, after fixing the exported slopes. This
+            # is the closest binary64 intercept to the one implied by the anchor.
+            for i, row in enumerate(coef):
+                row[0] = float(Fraction.from_float(distance[i]) - exact_dot(self.W[i, 1:], row[1:]))
+        else:
+            distance = np.sum(self.W * coef, axis=1)
         finite(coef, slopes, distance)
         return coef, slopes, distance
 
 
-def build_problem(X, Y, gx, gy, pivot=None):
+def build_problem(X, Y, gx, gy, pivot=None, *, center_inactive=False):
     X, Y = np.asarray(X, dtype=float), np.asarray(Y, dtype=float)
     gx, gy = np.asarray(gx, dtype=float), np.asarray(gy, dtype=float)
     if X.ndim != 2 or Y.ndim != 2 or X.shape[0] != Y.shape[0] or X.shape[0] < 2 or min(X.shape[1], Y.shape[1]) < 1:
@@ -81,9 +97,15 @@ def build_problem(X, Y, gx, gy, pivot=None):
     if np.any(X < 0) or np.any(Y < 0) or np.any(g < 0) or not np.any(g > 0):
         raise ValueError('nonnegative quantities and a nonzero nonnegative direction required')
     V = np.column_stack((X, -Y))
-    scales = np.max(np.abs(V), axis=0)
+    center = np.zeros(V.shape[1])
+    if center_inactive:
+        lo, hi = V.min(axis=0), V.max(axis=0)
+        use = (g == 0) & (hi > lo)
+        center[use] = lo[use] + .5 * (hi[use] - lo[use])
+    coordinates = V - center if center_inactive else V
+    scales = np.max(np.abs(coordinates), axis=0)
     scales[scales == 0] = 1
-    a, Vs = g / scales, V / scales
+    a, Vs = g / scales, coordinates / scales
     if pivot is None: pivot = int(np.argmax(a))
     if not isinstance(pivot, (int, np.integer)) or not 0 <= pivot < g.size or a[pivot] <= 0:
         raise ValueError('pivot must select a positive scaled direction component')
@@ -96,7 +118,7 @@ def build_problem(X, Y, gx, gy, pivot=None):
     P = (Z.T @ Z).tocsc()  # PSD, exactly the unregularized least-squares objective.
     linear = np.asarray(Z.T @ offset).ravel()
     finite(P.data, linear)
-    return Problem(X, Y, g, scales, a, pivot, free, B, offset, Z, P, linear, np.column_stack((np.ones(n), V)))
+    return Problem(X, Y, g, scales, a, pivot, free, B, offset, Z, P, linear, np.column_stack((np.ones(n), V)), center, center_inactive)
 
 
 def constraints(p, pairs):
@@ -120,18 +142,21 @@ def constraints(p, pairs):
     return A, upper
 
 
-def scan_all(p, coef, distance, active, tol, block_size=128, cut_batch=1):
+def scan_all(p, coef, distance, active, tol, block_size=128, cut_batch=1, *, coordinates=None):
     """Scan EVERY ordered pair; keep at most cut_batch new pairs per observation.
 
     The maximum and count never depend on the candidate-storage limit. Peak
     temporary pair storage is block_size*N, not N*N. No early truncation.
     """
+    W = p.W if coordinates is None else coordinates
     maximum, nviol, candidates = 0.0, 0, []
     alternatives = {}
     for i, h in active: alternatives.setdefault(i, []).append(h)
     for start in range(0, p.n, block_size):
         end = min(start + block_size, p.n)
-        raw = distance[start:end, None] - p.W[start:end] @ coef.T
+        # Direct dot products avoid spurious BLAS floating-point flags on macOS.
+        planes = np.einsum("ik,jk->ij", W[start:end], coef, optimize=False)
+        raw = distance[start:end, None] - planes
         finite(raw)
         raw[np.arange(end-start), np.arange(start, end)] = 0
         maximum = max(maximum, float(np.max(raw, initial=0)))
@@ -163,17 +188,59 @@ def certificate(p, A, upper, theta, dual, tol, normtol, active, block_size=128, 
     eps_dual = t*(1+infnorm(dual))
     eps_stat = t*(1+max(infnorm(px), infnorm(p.linear), infnorm(ay)))
     eps_comp = t*(1+infnorm(ax-upper)*infnorm(dual))
-    violation, nviol, candidates = scan_all(p, coef, d, active, tol, block_size, cut_batch)
+    scan_coef, coordinates = coef, None
+    if p.center_inactive:
+        restore_error = Fraction(0)
+        scan_coef = coef.copy()
+        coordinates = p.W.copy()
+        coordinates[:, 1:] -= p.center
+        for i, row in enumerate(coef):
+            alpha = Fraction.from_float(row[0])
+            anchor = alpha + exact_dot(p.W[i, 1:], row[1:])
+            error = abs(anchor - Fraction.from_float(d[i]))
+            restore_error = max(restore_error, error)
+            # Evaluate the stored plane on centered coordinates, retaining the
+            # actual rounded intercept's error in the all-pairs support check.
+            scan_coef[i, 0] = float(alpha + exact_dot(p.center, row[1:]))
+    violation, nviol, candidates = scan_all(p, scan_coef, d, active, tol, block_size, cut_batch,
+                                             coordinates=coordinates)
     diag = dict(max_viol=violation, max_mono=float(np.max(-coef[:, 1:], initial=0)),
         max_mono_scaled=float(np.max(-slopes, initial=0)),
         max_normalization=infnorm(coef[:, 1:] @ p.g - 1),
         primal=primal, eps_primal=eps_primal, dual_feasibility=dual_feas, eps_dual_feasibility=eps_dual,
         stationarity=stationarity, eps_stationarity=eps_stat, complementarity=comp, eps_complementarity=eps_comp,
         rss=float(d @ d), mean_distance=float(np.mean(d)), violating_pairs=nviol)
+    if p.center_inactive:
+        diag["max_distance_restore"] = float(restore_error)
     finite(list(diag.values()))
-    ok = (primal <= eps_primal and dual_feas <= eps_dual and stationarity <= eps_stat and comp <= eps_comp
-          and violation <= tol and diag['max_mono_scaled'] <= tol and diag['max_normalization'] <= normtol)
+    kkt_ok = primal <= eps_primal and dual_feas <= eps_dual and stationarity <= eps_stat and comp <= eps_comp
+    shape_ok = diag['max_mono_scaled'] <= tol and diag['max_normalization'] <= normtol
+    ok = kkt_ok and shape_ok and violation <= tol
+    if p.center_inactive:
+        # Evaluate every centered support inequality before original-unit export.
+        # The pivot offset is common to all planes at the evaluation point.
+        reduced = theta.reshape(p.n, p.k)
+        centered_violation = 0.
+        for start in range(0, p.n, block_size):
+            sl = slice(start, start + block_size)
+            alternatives = np.einsum("ik,jk->ij", p.B[sl], reduced, optimize=False)
+            own = np.einsum("ik,ik->i", p.B[sl], reduced[sl], optimize=False)
+            centered_violation = max(centered_violation, float(np.max(own[:, None] - alternatives)))
+        finite(centered_violation)
+        diag["max_centered_viol"] = centered_violation
+        diag["centered_checks_ok"] = int(kkt_ok and shape_ok and centered_violation <= tol)
+        diag["stored_planes_ok"] = int(restore_error <= tol and violation <= tol)
+        ok = ok and restore_error <= tol
     return ok, diag, candidates, coef, d
+
+
+def record_storage_check(diag, first, iteration, strict, target_precision):
+    if "stored_planes_ok" in diag:
+        diag["inner_solved"] = int(strict)
+        if not first and strict and target_precision and diag["centered_checks_ok"] and not diag["stored_planes_ok"]:
+            first = iteration
+        diag["first_storage_only"] = first
+    return first
 
 
 def distance_coordinates(p, A, upper):
@@ -278,7 +345,7 @@ def clarabel_qp(p, A, upper, eps, max_iter, trace):
 
 
 def fit_clarabel(p, *, tolerance, normtolerance, max_cuts, full, block_size,
-                 adaptive, ipm_max_iter, trace, start, cut_batch, inner_cap, inner_policy):
+                 adaptive, ipm_max_iter, trace, start, cut_batch, inner_cap, inner_policy, precision_retry=False):
     """Cutting planes (or full reference solve) with strict interior certification."""
     import clarabel
     pairs = ([(i,h) for i in range(p.n) for h in range(p.n) if i != h] if full else
@@ -289,12 +356,17 @@ def fit_clarabel(p, *, tolerance, normtolerance, max_cuts, full, block_size,
     history, solver_history, logs = [], [], []
     iterations = expansions = refinements = payload = ipm_payload = 0
     tolerance_holds = 0
+    retry_calls = 0
+    retry_interval = None
+    first_storage_only = 0
     converged, reason = False, 'maxcut'
     for cp in range(1,max_cuts+1):
         A, upper = constraints(p,pairs)
         if not np.isfinite(eps) or eps <= 0:
             raise FloatingPointError('interior tolerance underflow')
         theta, dual, native = clarabel_qp(p,A,upper,eps,ipm_max_iter,trace)
+        if retry_interval is not None:
+            retry_calls += 1
         iterations += native['iterations']
         payload = max(payload,sum(sparse_bytes(m) for m in (p.Z,p.P,A)))
         ipm_payload = max(ipm_payload,native['matrix_bytes'])
@@ -309,6 +381,7 @@ def fit_clarabel(p, *, tolerance, normtolerance, max_cuts, full, block_size,
                 'eps_primal','eps_stationarity','eps_complementarity')}))
         if trace: logs.append('CLARABEL_SOLVE '+str(cp)+'\n'+native['log'])
         strict = native['status'] == int(clarabel.SolverStatus.Solved)
+        first_storage_only = record_storage_check(diag, first_storage_only, cp, strict, eps <= final_eps)
         if strict and eps <= final_eps and ok:
             converged, reason = True, 'certified'
             break
@@ -319,6 +392,25 @@ def fit_clarabel(p, *, tolerance, normtolerance, max_cuts, full, block_size,
             reason = 'solver_failure'
             break
         if cp == max_cuts: break
+        if retry_interval is not None:
+            if retry_calls == 4:
+                reason = 'solver_failure'
+                break
+            low, high = retry_interval
+            retry_interval = (low, eps) if strict else (eps, high)
+        elif precision_retry and not strict and ok and cp > 1:
+            previous = history[-2]
+            if (previous['solver_status'] == int(clarabel.SolverStatus.Solved)
+                    and previous['active'] == len(pairs)
+                    and eps < previous['inner_tol'] <= final_eps):
+                retry_interval = (eps, previous['inner_tol'])
+        if retry_interval is not None:
+            low, high = retry_interval
+            eps = math.sqrt(low) * math.sqrt(high)
+            if not low < eps < high:
+                reason = 'solver_failure'
+                break
+            continue
         if candidates:
             pairs.extend(candidates); active.update(candidates); expansions += 1
             proposed = max(final_eps,min(inner_cap,.01*diag['max_viol'])) if adaptive else final_eps
@@ -351,6 +443,7 @@ def fit_clarabel(p, *, tolerance, normtolerance, max_cuts, full, block_size,
         N=p.n,m=p.X.shape[1],s=p.Y.shape[1],tolerance=tolerance,normtolerance=normtolerance,
         objective_ridge=0.,initializer_used=0,initializer_status=0,initializer_iterations=0,
         initializer_seconds=0.,initializer_matrix_bytes=0,initializer_tolerance=0.,status_resets=0)
+    diag.update(precision_retry=int(precision_retry), precision_retry_calls=retry_calls)
     return dict(distance=d,residual=-d,coefficients=coef,diagnostics=diag,history=history,
         theta=theta,dual=dual,pairs=np.asarray(pairs),solver_history=solver_history,
         initialization=None,trace='\n'.join(logs))
@@ -409,6 +502,7 @@ def _fit_clarabel_working_set(p, *, tolerance, normtolerance, max_cuts, full, bl
     history, solver_history, logs = [], [], []
     iterations = expansions = refinements = payload = ipm_payload = 0
     tolerance_holds = 0
+    first_storage_only = 0
     converged, reason = False, 'maxcut'
     for cp in range(1,max_cuts+1):
         A, upper = constraints(p,pairs)
@@ -429,6 +523,7 @@ def _fit_clarabel_working_set(p, *, tolerance, normtolerance, max_cuts, full, bl
                 'eps_primal','eps_stationarity','eps_complementarity')}))
         if trace: logs.append('CLARABEL_SOLVE '+str(cp)+'\n'+native['log'])
         strict = native['status'] == int(clarabel.SolverStatus.Solved)
+        first_storage_only = record_storage_check(diag, first_storage_only, cp, strict, eps <= final_eps)
         if strict and eps <= final_eps and ok:
             converged, reason = True, 'certified'
             break
@@ -534,7 +629,9 @@ def _working_set_metadata(result, policy):
 def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000,
             max_cuts=100, full=False, pivot=None, block_size=128, adaptive=True,
             full_start='auto', trace=False, solver='osqp', ipm_max_iter=100,
-            cut_batch=1, inner_cap=1e-3, inner_policy='adaptive', working_set='none', rts='vrs'):
+            cut_batch=1, inner_cap=1e-3, inner_policy='adaptive', working_set='none', rts='vrs', center_inactive=False, precision_retry=False):
+    if precision_retry and not (center_inactive and solver == 'clarabel' and rts == 'vrs' and working_set == 'none'):
+        raise ValueError('precision retry requires centered VRS Clarabel with working_set=none')
     for value in (tolerance, normtolerance):
         if not np.isfinite(value) or value <= 0: raise ValueError('positive finite tolerances required')
     for value in (max_iter, max_cuts, block_size, ipm_max_iter, cut_batch):
@@ -557,6 +654,8 @@ def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000
         raise ValueError('working_set pruning requires Clarabel cutting planes')
     if rts not in ('vrs','crs'):
         raise ValueError('rts must be vrs or crs')
+    if center_inactive and rts != 'vrs':
+        raise ValueError('center_inactive requires VRS')
     if rts == 'crs':
         if solver != 'clarabel' or working_set != 'none':
             raise ValueError('CRS research candidate requires solver=clarabel and working_set=none')
@@ -568,10 +667,10 @@ def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000
     use_interior = full and full_start != 'cold'
     start = time.perf_counter()
     with np.errstate(over='raise', invalid='raise', divide='raise'):
-        p = build_problem(X, Y, gx, gy, pivot)
+        p = build_problem(X, Y, gx, gy, pivot, center_inactive=center_inactive)
         if solver == 'clarabel':
             driver = fit_clarabel if working_set == 'none' else _fit_clarabel_working_set
-            options = {} if working_set == 'none' else dict(policy=working_set)
+            options = dict(precision_retry=precision_retry) if working_set == 'none' else dict(policy=working_set)
             result = driver(p,tolerance=tolerance,normtolerance=normtolerance,
                 max_cuts=max_cuts,full=full,block_size=block_size,adaptive=adaptive,
                 ipm_max_iter=ipm_max_iter,trace=trace,start=start,cut_batch=cut_batch,inner_cap=inner_cap,inner_policy=inner_policy,**options)
@@ -594,6 +693,7 @@ def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000
         solver_history = []
         log = io.StringIO()
         payload_peak = 0
+        first_storage_only = 0
         reason, converged = 'maxcut', False
         for cp in range(1, max_cuts+1):
             if solver is None:
@@ -637,6 +737,7 @@ def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000
                 rho_estimate=float(res.info.rho_estimate), polish_status=int(res.info.status_polish),
                 **{key:diag[key] for key in ('primal','stationarity','complementarity',
                     'eps_primal','eps_stationarity','eps_complementarity')}))
+            first_storage_only = record_storage_check(diag, first_storage_only, cp, res.info.status_val == 1, eps <= final_eps)
             if res.info.status_val == 1 and eps <= final_eps and ok:
                 converged, reason = True, 'certified'
                 break
@@ -668,6 +769,8 @@ def fit_ddf(X, Y, gx, gy, *, tolerance=1e-6, normtolerance=1e-8, max_iter=200000
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--rts', choices=('vrs','crs'), default='vrs')
+    ap.add_argument('--precision-retry', action='store_true')
+    ap.add_argument('--center-inactive', action='store_true')
     ap.add_argument('--input', required=True)
     ap.add_argument('--inputs', nargs='+', required=True)
     ap.add_argument('--outputs', nargs='+', required=True)
@@ -697,10 +800,10 @@ def main():
     result = fit_ddf(X,Y,a.gx,a.gy,tolerance=a.tolerance,normtolerance=a.normtolerance,
                      max_iter=a.maxiter,max_cuts=a.maxcut,full=a.full,pivot=None if a.pivot==0 else a.pivot-1,
                      full_start=a.full_start,trace=a.trace,solver=a.solver,ipm_max_iter=a.ipmmaxiter,
-                     cut_batch=a.cutbatch,inner_cap=a.innercap,inner_policy=a.inner_policy,working_set=a.working_set,rts=a.rts)
+                     cut_batch=a.cutbatch,inner_cap=a.innercap,inner_policy=a.inner_policy,working_set=a.working_set,rts=a.rts,center_inactive=a.center_inactive,precision_retry=a.precision_retry)
     diag = result['diagnostics']
     np.savetxt(a.output+'.csv',np.column_stack((result['distance'],result['residual'],result['coefficients'])),delimiter=',',fmt='%.17g')
-    report = dict(version=VERSION, rts=a.rts, solver=a.solver, working_set=a.working_set,
+    report = dict(version=VERSION, center_inactive=a.center_inactive, rts=a.rts, solver=a.solver, working_set=a.working_set,
                   working_set_history=result['working_set_history'],recovery_history=result['recovery_history'], inner_policy=a.inner_policy, numpy=np.__version__, scipy=scipy.__version__, osqp=osqp.__version__,
                   diagnostics=diag, history=result['history'],solver_history=result['solver_history'],
                   initialization=result['initialization'],trace=result['trace'])

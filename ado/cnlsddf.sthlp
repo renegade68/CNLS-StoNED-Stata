@@ -82,8 +82,22 @@ Generated variables are double precision and missing outside the estimation samp
 {cmd:coefficients(prefix)} optionally saves {it:prefix}{cmd:_alpha},
 {it:prefix}{cmd:_beta1} ... and {it:prefix}{cmd:_gamma1} ... in original units.
 Coefficients can be nonunique even when fitted distances are unique.
-Their minimum defines an envelope for prediction, but no predict command is supplied
-in this version. Off-sample predictions can depend on the selected optimal coefficients.
+Use {cmd:predict double Dhat, distance} to obtain the signed first-stage distance.
+Training rows receive their fitted distances. Other complete observations receive the
+minimum over the saved planes and require {cmd:coefficients()} at estimation.
+Use {cmd:if e(sample)} for training rows only. Missing quantities give missing predictions.
+Off-sample predictions can depend on the selected optimal coefficients.
+
+{p 4 4 2}
+For a VRS fit, {cmd:predict double Dhat, sdminnorm("/path/to/python")} chooses
+a supporting plane per training observation by minimizing the sum of squared slopes
+weighted by the squared training standard deviations. It uses the fitted distances
+and requires variation in each training coordinate, including coordinates with zero direction.
+An undefined scale is reported by position in the inputs-then-outputs list. This option works without
+{cmd:coefficients()}. It solves and checks the secondary problems each time
+holdout rows are scored, using Python with NumPy, SciPy and Clarabel on macOS/Unix.
+If the training distances admit no verified planes at the numerical tolerance,
+prediction stops. Training-row predictions use their stored fitted distances.
 
 {p 4 8 2}
 {cmd:replace} permits overwriting named destination variables. Without it, a

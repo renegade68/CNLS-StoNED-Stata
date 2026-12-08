@@ -16,4 +16,5 @@
 !/ado/stoned_py073_reference.json
 /examples/*
 !/examples/quickstart.do
+!/examples/electricity_ddf_qle.do
 **/__pycache__/

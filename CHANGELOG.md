@@ -1,5 +1,17 @@
 # Changes
 
+## 2026-12-08 — DDF development branch
+
+- Added signed directional-distance prediction after native and sparse CNLS
+  fits, including optional VRS prediction with training-SD minimum-norm planes.
+- Added holdout evaluation for eligible directional legacy fits and documented
+  its use with target and noise-adjusted quantities.
+- Added sparse-solver centering and precision retry options. See
+  `help cnlsddf_sparse` for their solver and returns-to-scale restrictions.
+- Extended `stonedddf, diagnose` with validity and QLE profile comparisons.
+  The applied help links to a runnable example using the 89 electricity firms
+  distributed with pyStoNED 0.7.3.
+
 ## 2026-10-25 — Author update
 
 - Updated the scalar commands and included their required internal helpers.

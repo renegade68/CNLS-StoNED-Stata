@@ -34,7 +34,7 @@ CRS support is first-stage only. No CRS decomposition, inference, likelihood opt
 {cmd:outputs(}{it:varlist}{cmd:)} {cmd:gx(}{it:numlist}{cmd:)}
 {cmd:gy(}{it:numlist}{cmd:)} {cmd:python(}{it:executable_path}{cmd:)}
 [{cmd:rts(}{it:vrs|crs}{cmd:)} {cmd:distance(}{it:name}{cmd:)} {cmd:residual(}{it:name}{cmd:)}
-{cmd:coefficients(}{it:prefix}{cmd:)} {cmd:replace}
+{cmd:coefficients(}{it:prefix}{cmd:)} {cmd:centerinactive} {cmd:precisionretry} {cmd:replace}
 {cmd:tolerance(}{it:1e-6}{cmd:)} {cmd:normtolerance(}{it:1e-8}{cmd:)}
 {cmd:maxiter(}{it:200000}{cmd:)} {cmd:maxcut(}{it:100}{cmd:)}
 {cmd:pivot(}{it:0}{cmd:)} {cmd:full}
@@ -72,6 +72,54 @@ most .005*tolerance(); independently recomputed KKT thresholds use .05*tolerance
 with relative scaling. This extra numerical margin is not a universal bound on
 fitted-distance error. No objective ridge is used.
 
+{title:Conditioning inactive VRS coordinates}
+
+{p 4 4 2}
+{cmd:centerinactive} centers each varying training coordinate whose direction
+component is zero at its training midrange, then divides by its maximum
+absolute centered value. It can help with large levels relative to the
+observed variation. Positive-direction and constant coordinates keep their
+usual scaling. The option requires VRS because restoring the origin shifts
+the intercept. All reported slopes and intercepts use original quantity units.
+
+{p 4 4 2}
+{cmd:e(centerinactive)} records whether the option was used. Fitted distances
+are evaluated in the centered coordinates. Certification checks all support
+planes in the original coordinates and requires {cmd:e(max_distance_restore)}
+(the largest own-plane reconstruction error) to be within {cmd:tolerance()}.
+For {cmd:predict} with saved planes, each plane is evaluated at the new point
+from its fitted training-row distance plus the slopes times the coordinate
+differences. This reduces cancellation when the restored intercept is large.
+Given the exported double-precision slopes, each intercept is rounded once
+to the nearest double implied by its training anchor. The own-plane check uses
+exact arithmetic on the stored binary coefficients and coordinates. Extremely
+narrow training ranges can still leave no representable intercept close enough
+to pass the tolerance. Out-of-sample values can depend on the selected support planes.
+
+{p 4 4 2}
+With {cmd:centerinactive}, {cmd:e(stop_reason)} describes termination.
+{cmd:e(inner_solved)} records a strict solved status on the final inner call.
+{cmd:e(centered_checks_ok)} reports the KKT, shape and all-pairs support checks
+for the centered problem; {cmd:e(max_centered_viol)} is its maximum support
+violation. {cmd:e(stored_planes_ok)} reports the original-unit anchor and
+all-pairs support checks on the final stored planes.
+{cmd:e(first_storage_only)} is the first inner call at target precision with
+strict solved status and passing centered checks but failing stored-plane
+checks (0 if never observed). {cmd:e(certificate_status)} is
+{cmd:stored_planes_failed} if that evidence exists and the final stored-plane
+checks still fail, {cmd:certified} on success, and {cmd:uncertified} otherwise.
+Use {cmd:e(converged)} to determine eligibility for prediction.
+
+{p 4 4 2}
+{cmd:precisionretry} enables up to four additional Clarabel calls on the same
+QP when the last call returns AlmostSolved with all external checks passing and
+the preceding call strictly solved that QP at a looser target precision.
+It requires {cmd:centerinactive}, {cmd:solver(clarabel)} and {cmd:workingset(none)}.
+Each retry uses an intermediate tolerance and counts toward {cmd:maxcut()}.
+Certification still requires a strict Solved status and all checks on the same
+iterate. On this Clarabel path, {cmd:e(precision_retry)} records whether the
+option was enabled and {cmd:e(precision_retry_calls)} counts the retries performed.
+
 {title:CRS first-stage contract}
 
 {p 4 4 2}
@@ -102,6 +150,12 @@ free slopes. Sparse matrix bytes include retained setup matrices; the dense matr
 size is a dimensional estimate, not observed resident memory.
 
 {title:Results and postestimation}
+
+{p 4 4 2}
+For VRS and CRS, {cmd:predict double Dhat, distance} evaluates the first-stage
+signed distance. Include {cmd:coefficients(prefix)} when fitting to score new
+observations with the minimum over the saved planes. Predictions on training
+rows use the stored distance. For VRS, {cmd:sdminnorm(path)} on {cmd:predict} selects training-SD minimum-norm planes. See {help cnlsddf}.
 {p 4 4 2}
 e(converged)=1 requires the selected solver's strict Solved status, finite quantities, the final
 inner tolerance, full Afriat feasibility in original distance units, nonnegative
@@ -358,7 +412,7 @@ last digits matter; expand ranges before calling the command if necessary.
 {cmd:e(bridge_version)} is {cmd:0.1.0-dir1}. The original dir1-only candidate retained the crs1 engine; this candidate uses
 the crs2 numerical profile described below.
 This interface correction does not change the optimization tolerance or make
-an uncertified CRS solution converged. CRS postestimation remains blocked.
+an uncertified CRS solution converged. CRS StoNED decomposition remains blocked.
 
 {title:CRS numerical profile in this research candidate}
 

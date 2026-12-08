@@ -1,7 +1,7 @@
-*! version 0.2.1-rawdiag1 06oct2026
+*! version 0.2.2 08dec2026
 program define stonedddf, rclass sortpreserve
     version 16
-    syntax , [GENerate(name) TARgets(name) NOISEAdjusted(name) REPLACE ///
+    syntax , [GENerate(name) TARgets(name) NOISEAdjusted(name) OUTSample SDMINNorm(string) REPLACE ///
         METHOD(string) MAXiter(integer 200) LTOLerance(real 1e-8) ///
         IMPLEMENTation(string) PYTHONExec(string) DIAGnose INVALID(string)]
     if "`implementation'"=="" local implementation pystoned
@@ -22,13 +22,19 @@ program define stonedddf, rclass sortpreserve
         di as error "literal public scoring has no geometric targets; use implementation(legacy)"
         exit 198
     }
+    if "`outsample'"!="" & "`implementation'"!="legacy" {
+        di as error "outsample requires implementation(legacy) for geometric distances"
+        exit 198
+    }
+    if `"`sdminnorm'"'!="" & ("`outsample'"=="" | "`implementation'"!="legacy") error 198
     if missing(`maxiter',`ltolerance') | `maxiter'<1 | `ltolerance'<=0 | `ltolerance'>.001 exit 198
     if "`generate'"=="" local generate _stonedddf
-    local legacy method(`method') generate(`generate') maxiter(`maxiter') ltolerance(`ltolerance') `replace'
+    local legacy method(`method') generate(`generate') maxiter(`maxiter') ltolerance(`ltolerance') `replace' `outsample'
+    if `"`sdminnorm'"'!="" local legacy `legacy' sdminnorm("`sdminnorm'")
     if "`targets'"!="" local legacy `legacy' targets(`targets')
     if "`noiseadjusted'"!="" local legacy `legacy' noiseadjusted(`noiseadjusted')
     if `"`pythonexec'"'=="" local pythonexec python3
-    tempname D V pp
+    tempname D V P row pp
     if "`diagnose'"!="" {
         matrix `D'=J(7,12,.)
         matrix colnames `D'=rc sigma_u sigma_v mu U_mean score_mean negative_U_n denominator_min mean_distance converged reference_sign parameter_valid
@@ -85,6 +91,33 @@ program define stonedddf, rclass sortpreserve
                 capture drop `pp'_`suffix'
             }
         }
+        matrix `P'=J(2,6,.)
+        matrix rownames `P'=public_qle aligned_qle
+        matrix colnames `P'=rc public_lambda profile_lambda public_gain profile_gain ll_difference
+        tempvar eps
+        quietly gen double `eps'=.
+        forvalues i=1/2 {
+            local j=2*`i'
+            matrix `P'[`i',1]=`D'[`j',1]
+            if missing(`D'[`j',2],`D'[`j',3]) | `D'[`j',3]<=0 {
+                if `P'[`i',1]==0 matrix `P'[`i',1]=498
+                continue
+            }
+            quietly replace `eps'=`e(distance_var)' if e(sample)
+            if `i'==2 {
+                quietly summarize `eps' if e(sample), meanonly
+                quietly replace `eps'=r(mean)-`eps' if e(sample)
+            }
+            matrix `row'=(`D'[`j',2],`D'[`j',3])
+            capture quietly _stonedddf_legacy, qlecompare(`eps') qlepair(`row') ///
+                ltolerance(`ltolerance') maxiter(`maxiter')
+            local prc=_rc
+            if `prc' matrix `P'[`i',1]=`prc'
+            else {
+                matrix `row'=r(comparison)
+                matrix `P'[`i',1]=`row'
+            }
+        }
     }
     // Diagnostics never select the final estimator or act as a fallback.
     if "`implementation'"=="legacy" {
@@ -101,6 +134,9 @@ program define stonedddf, rclass sortpreserve
         return local diagnose_scope "raw public d; counterfactual centered -d; unchanged directional legacy"
         di as text "DDF diagnostics: aligned rows change the residual definition; they are not literal public API results."
         matrix list `D', format(%11.5g)
+        di as text "QLE log-likelihood gains over zero and profile minus public difference:"
+        matrix list `P', format(%12.6g)
+        return matrix diagnose_qle_profile=`P'
         return matrix diagnose=`D'
         return matrix diagnose_validity=`V'
         return local diagnose_invalid_policy "`invalid'"

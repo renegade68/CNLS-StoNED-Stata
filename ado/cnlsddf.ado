@@ -185,6 +185,7 @@ program define cnlsddf, eclass sortpreserve
     ereturn local source_schema "ddf_rowhash_v1"
     ereturn local source_signature "`source_signature'"
     ereturn local source_variables "`allvars' `destinations'"
+    ereturn local predict "cnlsddf_p"
     ereturn local cmd "cnlsddf"
     di as text "CNLS-DDF (VRS): N=" as result e(N) as text " inputs=" as result e(m) ///
         as text " outputs=" as result e(s) as text " RSS=" as result %12.6g e(rss)

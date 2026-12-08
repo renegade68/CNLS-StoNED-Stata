@@ -1,6 +1,5 @@
 {smcl}
-{* Public packaging documentation revision 25oct2026; estimator unchanged.}{...}
-{* *! help revision ddf-interpretation1 25oct2026; executable 0.2.1-rawdiag1 unchanged}{...}
+{* *! version 0.2.2 08dec2026}{...}
 {title:stonedddf -- Fixed pyStoNED DDF reference and explicit legacy option}
 
 {p 4 4 2}
@@ -14,7 +13,7 @@ This is not a new first-stage solver or the journal scalar stoned command.
 {p 8 12 2}
 {cmd:stonedddf}, [{opt implementation(pystoned|legacy)} {opt method(mm|qle|psl)}
 {opt invalid(refuse|raw)} {opt generate(prefix)} {opt replace} {opt diagnose} {opt pythonexec(path)}
-{opt targets(prefix)} {opt noiseadjusted(prefix)} {opt maxiter(#)} {opt ltolerance(#)}]
+{opt targets(prefix)} {opt outsample} {opt sdminnorm(path)} {opt noiseadjusted(prefix)} {opt maxiter(#)} {opt ltolerance(#)}]
 
 {p 4 4 2}
 Default {cmd:implementation(pystoned)} and {cmd:method(mm)} reproduce literal
@@ -32,6 +31,42 @@ automatic fallback or conversion to the legacy optimizer. MOM needs no Python.
 {cmd:psl}, {cmd:targets()} and {cmd:noiseadjusted()} require the legacy option.
 {cmd:maxiter()} and {cmd:ltolerance()} apply to legacy likelihoods and their diagnostic
 rows; the fixed public QLE uses its original optimizer settings.
+
+{title:Geometric predictions on held-out observations}
+
+{p 4 4 2}
+With a VRS fit from {cmd:cnlsddf} or {cmd:cnlsddf_sparse} that saved
+{cmd:coefficients(prefix)}, specify {cmd:implementation(legacy) outsample}.
+The training sample determines all decomposition parameters. For complete,
+nonnegative observations outside {cmd:e(sample)}, {cmd:prefix_distance} equals
+the minimum over the saved training planes plus {cmd:r(frontier_shift)}.
+With {cmd:sdminnorm("/path/to/python")} the holdout distance uses training-SD
+minimum-norm supporting planes from the fitted distances. Saved coefficients
+are optional for this rule. It requires legacy VRS and {cmd:outsample}.
+See {help cnlsddf} for solver and training-data requirements.
+{cmd:targets(t)} also fills {cmd:t_x#}, {cmd:t_y#}, and {cmd:t_negative}
+on these rows. Negative target coordinates are retained. Rows with missing
+quantities have missing predictions. At the shifted distance D the fitted model
+uses z = -D = v-u. The outputs prefix_u and prefix_v are the conditional means
+given z, using the training estimates of sigma_u and sigma_v. At sigma_u=0
+they equal 0 and -D. {cmd:noiseadjusted(n)} gives x + prefix_v*gx and
+y - prefix_v*gy, with {cmd:n_negative} marking negative coordinates.
+
+{p 4 4 2}
+{cmd:r(N_out)} counts scored holdout rows. With {cmd:targets()},
+{cmd:r(target_negative_out)} counts such rows with a negative target.
+With {cmd:noiseadjusted()}, {cmd:r(noise_negative_out)} counts holdout rows
+with a negative noise-adjusted quantity. {cmd:r(N)}, {cmd:r(target_negative)},
+and {cmd:r(noise_negative)} refer to training rows.
+
+{p 8 8 2}
+{cmd:stonedddf, implementation(legacy) method(qle) generate(q) targets(t) outsample}
+
+{p 4 4 2}
+For a fixed fitted frontier, doubling the direction halves the distance and the
+conditional u and v, leaving both sets of target coordinates unchanged.
+Independently refitting at the new direction length can select different
+supporting planes and change holdout predictions.
 
 {title:Known reference sign contract}
 {p 4 4 2}
@@ -83,8 +118,17 @@ invalid provenance and nonpositive denominators remain errors in raw mode.
 stable directional E(u|z), E(v|z), signed frontier distance and optional targets.
 Its outputs are {cmd:prefix_u}, {cmd:prefix_v}, {cmd:prefix_distance}; all original
 boundary policies and source checks remain. See the bundled {cmd:stonedddf_legacy.sthlp}
-for the complete legacy model, options and results. Its old default syntax now
+for the complete legacy model, options and results. Directional estimates display
+the sample skewness of the production residual and save it in {cmd:r(skewness)}.
+When the inefficiency scale is zero, the output explains the reason recorded in
+{cmd:r(status)}. MM uses the third central moment; PSL and QLE compare likelihoods. Its old default syntax now
 requires explicit {cmd:implementation(legacy)} through this wrapper.
+
+{p 4 4 2}
+{cmd:r(sigma_u)} is a point estimate of the directional inefficiency scale.
+Sampling variation can produce a positive estimate even when the population
+scale is zero. Assessing statistical significance requires a separate test
+of the null hypothesis that the scale is zero.
 
 {p 4 4 2}
 Here legacy names the earlier directional implementation; it is not a container
@@ -130,6 +174,19 @@ while score_valid remains missing. Legacy diagnostic rows retain their original
 semantics. {cmd:r(diagnose_invalid_policy)} records the applied policy.
 
 {p 4 4 2}
+{cmd:r(diagnose_qle_profile)} compares the public optimizer with a profile
+search over nonnegative lambda = sigma_u/sigma_v. Each row uses the same
+residual for both calculations: {cmd:public_qle} uses d and {cmd:aligned_qle}
+uses mean(d)-d. {cmd:public_gain} and {cmd:profile_gain} are total QLE
+log-likelihood gains over lambda=0. {cmd:ll_difference} is profile_gain
+minus public_gain. A positive difference means the search found a higher
+objective. A negative public lambda can yield a negative difference;
+consult {cmd:r(diagnose_validity)} for admissibility. The profile uses the
+legacy QLE search width and normal-boundary tie rule. {cmd:rc}=0 records a
+completed comparison, including comparisons using parameters recovered by
+the raw probe. A nonzero rc marks an unavailable comparison.
+
+{p 4 4 2}
 Diagnostics do not refit stage one, select a method, replace failures, or change
 the selected output variables. They require no interpretation as hypothesis tests.
 All paths preserve first-stage e(); postestimation results are in r().
@@ -141,7 +198,7 @@ Public scalars: N, sigma_u, sigma_v, mu, U_mean, score_mean, negative_U_n,
 denominator_min, mean_distance, converged. Public macros: cmd, method,
 implementation, reference_version, source_status, residual_convention, sign_status,
 generate. Legacy returns its original r() plus implementation. With diagnostics:
-r(diagnose), r(diagnose_validity), r(diagnose_scope), r(diagnose_invalid_policy).
+r(diagnose), r(diagnose_validity), r(diagnose_qle_profile), r(diagnose_scope), r(diagnose_invalid_policy).
 Public validity scalars: parameter_valid, score_valid, estimate_valid.
 Public QLE scalars: qle_optimizer_success, qle_optimizer_status,
 qle_optimizer_nfev (missing for MOM). Additional macros: invalid_policy,

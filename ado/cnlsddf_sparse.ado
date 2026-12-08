@@ -7,7 +7,7 @@ program define cnlsddf_sparse, eclass sortpreserve
         [DISTance(name) RESidual(name) COEFficients(name) REPLACE ///
          TOLerance(real 1e-6) NORMTolerance(real 1e-8) MAXiter(integer 200000) ///
          MAXCut(integer 100) PIVot(integer 0) FULL FULLStart(string) TRACE(string) ///
-         SOLVer(string) IPMMaxiter(integer 100) CUTBatch(integer 1) INNERCap(real 1e-3) INNERPolicy(string) WORKINGSet(string) RTS(string)]
+         SOLVer(string) IPMMaxiter(integer 100) CUTBatch(integer 1) INNERCap(real 1e-3) INNERPolicy(string) WORKINGSet(string) RTS(string) CENTERInactive PRECisionretry]
     // Validate the existing numlist grammar, but do not round explicit literals.
     // A direction containing range notation retains Stata's numlist expansion.
     foreach axis in gx gy {
@@ -21,6 +21,14 @@ program define cnlsddf_sparse, eclass sortpreserve
     if !inlist("`rts'","vrs","crs") {
         di as error "rts() must be vrs or crs"
         exit 198
+    }
+    local centerarg
+    if "`centerinactive'"!="" {
+        if "`rts'"!="vrs" {
+            di as error "centerinactive requires rts(vrs)"
+            exit 198
+        }
+        local centerarg --center-inactive
     }
     if "`solver'"=="" local solver osqp
     if !inlist("`solver'","osqp","clarabel") {
@@ -53,6 +61,14 @@ program define cnlsddf_sparse, eclass sortpreserve
     if !inlist("`workingset'","none","once","bounded") {
         di as error "workingset() must be none, once or bounded"
         exit 198
+    }
+    local retryarg
+    if "`precisionretry'"!="" {
+        if "`centerinactive'"=="" | "`solver'"!="clarabel" | "`workingset'"!="none" {
+            di as error "precisionretry requires centerinactive, solver(clarabel) and workingset(none)"
+            exit 198
+        }
+        local retryarg --precision-retry
     }
     if "`workingset'"!="none" & ("`solver'"!="clarabel" | "`full'"!="") {
         di as error "workingset(once|bounded) requires solver(clarabel) without full"
@@ -174,7 +190,7 @@ program define cnlsddf_sparse, eclass sortpreserve
     if "`full'"!="" local fullarg --full
     local tracearg
     if `"`trace'"'!="" local tracearg --trace
-    quietly shell "`python'" "`backend'" --rts `rts' --input "`input'" --inputs `inputs' --outputs `outputs' --gx `gx' --gy `gy' --output "`bridge'" --tolerance `tolerance' --normtolerance `normtolerance' --maxiter `maxiter' --maxcut `maxcut' --pivot `pivot' `fullarg' --full-start `fullstart' --solver `solver' --ipmmaxiter `ipmmaxiter' --cutbatch `cutbatch' --innercap `innercap' --inner-policy `innerpolicy' --working-set `workingset' `tracearg' >"`backendlog'" 2>&1
+    quietly shell "`python'" "`backend'" --rts `rts' `centerarg' `retryarg' --input "`input'" --inputs `inputs' --outputs `outputs' --gx `gx' --gy `gy' --output "`bridge'" --tolerance `tolerance' --normtolerance `normtolerance' --maxiter `maxiter' --maxcut `maxcut' --pivot `pivot' `fullarg' --full-start `fullstart' --solver `solver' --ipmmaxiter `ipmmaxiter' --cutbatch `cutbatch' --innercap `innercap' --inner-policy `innerpolicy' --working-set `workingset' `tracearg' >"`backendlog'" 2>&1
     foreach suffix in csv meta history reason json {
         capture confirm file "`bridge'.`suffix'"
         if _rc {
@@ -231,6 +247,7 @@ program define cnlsddf_sparse, eclass sortpreserve
     matrix colnames `ydirection'=`outputs'
     ereturn matrix gx=`xdirection'
     ereturn matrix gy=`ydirection'
+    ereturn scalar centerinactive=("`centerinactive'"!="")
     ereturn scalar resid_sign=-1
     ereturn local stop_reason "`sparse_reason'"
     ereturn local distance_var "`distance'"
@@ -262,14 +279,31 @@ program define cnlsddf_sparse, eclass sortpreserve
     else ereturn local source_schema "ddf_crs_rowhash_v1"
     ereturn local source_signature "`source_signature'"
     ereturn local source_variables "`allvars' `destinations'"
+    ereturn local predict "cnlsddf_p"
     ereturn local cmd "cnlsddf"
     di as text "Sparse CNLS-DDF (`rts'): N=" as result e(N) as text " RSS=" as result %12.6g e(rss)
     di as text "Convergence=" as result e(converged) as text " (`e(stop_reason)')" ///
         "  Afriat=" as result %9.2e e(max_viol) as text "  normalization=" as result %9.2e e(max_normalization)
+    if "`precisionretry'"!="" di as text "Intermediate precision retries: " as result e(precision_retry_calls)
     if e(initializer_seconds)>0 di as text "Full-QP initializer (Clarabel): used=" ///
         as result e(initializer_used) as text "  iterations=" as result e(initializer_iterations)
     if e(recovery_attempts)>0 di as text "Working-set recovery: restored=" ///
         as result e(recovery_restored) as text "  attempts=" as result e(recovery_attempts)
+    if e(centerinactive) {
+        local status uncertified
+        if e(converged) local status certified
+        else if e(first_storage_only)>0 & !e(stored_planes_ok) local status stored_planes_failed
+        ereturn local certificate_status "`status'"
+    }
+    if e(centerinactive) & !e(converged) {
+        di as text "Final checks (1=passed): solver solved=" as result e(inner_solved) ///
+            as text "  centered equations and support=" as result e(centered_checks_ok) ///
+            as text "  stored planes=" as result e(stored_planes_ok)
+        if !e(stored_planes_ok) di as text "Stored-plane errors: anchor=" as result %10.3e e(max_distance_restore) ///
+            as text "  support=" as result %10.3e e(max_viol) as text "  tolerance=" as result %10.3e e(tolerance)
+        if e(first_storage_only)>0 di as text "Iteration " as result e(first_storage_only) ///
+            as text " met the solver and centered checks at target precision but failed the stored-plane checks."
+    }
     if !e(converged) di as error "Final iterate is not certified; inspect e() diagnostics."
 end
 

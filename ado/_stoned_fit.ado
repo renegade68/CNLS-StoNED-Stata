@@ -432,9 +432,11 @@ program define _stoned_fit, eclass sortpreserve
             di as text "Reference returned an invalid result; invalid(raw) preserves diagnostics and does not certify its score."
         }
         else {
-        di as error "No supported variance decomposition: positive finite noise variance is required."
-        di as error "The zero-noise boundary is not implemented; no efficiency scores were saved."
-        exit 498
+            if "`invalid_reason'"=="negative_sigma_u" {
+                di as error "Estimated sigma_u is negative (" %12.8g `sigma_u' "). A standard deviation must be nonnegative."
+            }
+            else di as error "Variance decomposition failed (`invalid_reason')."
+            exit 498
         }
     }
     local score_status "interior"

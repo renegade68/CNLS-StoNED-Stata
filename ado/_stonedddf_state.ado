@@ -1,9 +1,13 @@
 program define _stonedddf_state, rclass
     version 16
     syntax , SAMPLE(name)
-    if "`e(cmd)'"!="cnlsddf" | "`e(rts)'"!="vrs" {
+    if !inlist("`e(cmd)'", "cnlsddf", "cnlsddf_pilot") | "`e(rts)'"!="vrs" {
         di as error "stonedddf requires the current cnlsddf VRS estimation results"
         exit 301
+    }
+    if "`e(cmd)'"=="cnlsddf_pilot" & "`e(resid_var)'"=="" {
+        di as error "refit cnlsddf_pilot with residual() for decomposition"
+        exit 459
     }
     if e(converged)!=1 {
         di as error "cnlsddf did not certify convergence; refit before decomposition"
