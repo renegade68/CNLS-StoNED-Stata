@@ -35,6 +35,19 @@ display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)
 synthetic example. Choose unused output names; scalar commands can replace
 existing output variables.
 
+For an experimental multiplicative production model with one input, positive
+outcomes and variable returns to scale, use the following commands:
+
+```stata
+convnls y, inputs(x) cet(mult) fitted(levelhat) generate(logeps)
+stoned logeps, generate(bc)
+```
+
+`levelhat` is in outcome units. The residual is `ln(y) - ln(levelhat)`.
+The fit and default BC scoring run in Stata. Example 8 in `help convnls`
+generates its own data. To apply the pyStoNED second-stage scoring convention
+to these log residuals, specify `implementation(pystoned) cet(mult)`.
+
 Scalar `stoned` defaults to method of moments with the Battese–Coelli
 conditional score, E[exp(−u) | z]. To reproduce the prior public default,
 specify `implementation(pystoned) outcome(y)`. Scripts passing `outcome()`
@@ -43,7 +56,7 @@ The prior public version is available as a [fixed ZIP download](https://github.c
 Extract it into a separate folder and use the installation commands above
 in a fresh Stata session with that folder's path.
 
-On Stata 19 or newer, `convnls` uses LAPACK for repeated triangular solves.
+On Stata 19 or newer, additive `convnls` uses LAPACK for repeated triangular solves.
 Stata 16–18 uses the original Mata functions. After a fit,
 `display e(triangular_solver)` identifies the active path.
 

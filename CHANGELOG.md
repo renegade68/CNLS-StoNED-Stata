@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-08 — Experimental multiplicative CNLS
+
+- Added `convnls, cet(mult)` for a single-input, monotone production frontier
+  under VRS. The fit returns levels and log residuals for scalar StoNED.
+  See example 8 in `help convnls`.
+
 ## 2026-12-08 — CNLS intervals and solver update
 
 - Strict VRS fits support experimental pointwise context coefficient intervals
