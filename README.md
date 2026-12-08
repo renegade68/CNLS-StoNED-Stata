@@ -27,7 +27,7 @@ For a production model with outcome `y` and inputs `x1 x2` already loaded:
 ```stata
 convnls y, inputs(x1 x2) frontier(production) generate(ehat)
 assert e(converged)==1
-stoned ehat, outcome(y) generate(score)
+stoned ehat, generate(score)
 display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)
 ```
 
@@ -35,10 +35,13 @@ display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)
 synthetic example. Choose unused output names; scalar commands can replace
 existing output variables.
 
-`stoned` now defaults to **pyStoNED 0.7.3 compatibility MOM**, with
-`outcome(y)` in the same units as the residual. For the earlier Stata estimator
-family and BC scores, specify `implementation(legacy)` explicitly;
-`method(psl)` is available in that mode. The two modes return different quantities.
+Scalar `stoned` defaults to method of moments with the Battese–Coelli
+conditional score, E[exp(−u) | z]. To reproduce the prior public default,
+specify `implementation(pystoned) outcome(y)`. Scripts passing `outcome()`
+for ordinary additive scoring must select that implementation explicitly.
+The prior public version is available as a [fixed ZIP download](https://github.com/renegade68/CNLS-StoNED-Stata/archive/338a855c00b0c9a37ab21fcc9e9052251684420a.zip).
+Extract it into a separate folder and use the installation commands above
+in a fresh Stata session with that folder's path.
 
 Native MOM and legacy methods need no Python. Public-reference QLE (including
 its `diagnose` row) and the sparse engine require separate optional environments;

@@ -13,8 +13,8 @@
 {viewerjumpto "Author" "stoned_legacy##author"}{...}
 
 {pstd}
-Retained independent estimator. In this integrated interface every call must
-specify {cmd:implementation(legacy)}. Public reproduction and raw-output policy
+The default scalar estimator can also be requested explicitly with
+{cmd:implementation(legacy)}. Public reproduction and raw-output policy
 are documented in {help stoned}; this page describes the legacy formulas only.
 
 {title:Title}

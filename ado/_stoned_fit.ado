@@ -1,9 +1,9 @@
-*! version 0.4.2-rawdiag2  06oct2026
+*! version 0.5.0 08dec2026
 *! stoned - pyStoNED 0.7.3 compatibility with raw invalid-result diagnostics
 *!
 *! Kuosmanen & Kortelainen (2012) two-stage StoNED estimator.
 *! Stage 2: decomposes CNLS residuals into noise (v) and inefficiency (u)
-*! default public MOM/QLE and ADDI/MULT conventions; implementation(legacy) uses MM/PSL,
+*! default legacy MM; implementation(pystoned) requests public MOM/QLE. Legacy MM/PSL
 *! then computes firm-level efficiency scores via the
 *! Battese & Coelli (1988) conditional expectation E[exp(-u)|z],
 *! where z reconstructs the composed error from centered CNLS residuals.
@@ -35,7 +35,7 @@ program define _stoned_fit, eclass sortpreserve
     }
     local is_cost = ("`frontier'" == "cost")
 
-    if "`implementation'" == "" local implementation "pystoned"
+    if "`implementation'" == "" local implementation "legacy"
     local implementation = lower("`implementation'")
     if !inlist("`implementation'", "pystoned", "legacy") {
         di as error "implementation() must be pystoned or legacy"

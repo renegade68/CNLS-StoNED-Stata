@@ -21,9 +21,9 @@ end
 convnls y, inputs(x) frontier(production) generate(ehat) fitted(fhat) ///
     init(ele) tolerance(1e-10) maxiter(100000) maxcut(300)
 assert e(converged)==1
-stoned ehat, outcome(y) generate(reference_score) inefficiency(reference_u)
+stoned ehat, implementation(pystoned) outcome(y) generate(reference_score) inefficiency(reference_u)
 assert e(parameter_valid)==1 & e(score_valid)==1 & e(estimate_valid)==1
-stoned ehat, implementation(legacy) generate(bc_score) inefficiency(legacy_u)
+stoned ehat, generate(bc_score) inefficiency(legacy_u)
 // These scores have different definitions; their equality is not expected.
 list y ehat reference_score bc_score, noobs
 restore

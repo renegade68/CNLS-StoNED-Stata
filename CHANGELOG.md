@@ -1,5 +1,11 @@
 # Changes
 
+## 2026-12-08 — Scalar score default
+
+- Scalar `stoned` now uses MM/BC by default. Scripts that use the prior
+  public additive score should specify `implementation(pystoned) outcome(y)`.
+  See the README for the fixed previous-version download.
+
 ## 2026-12-08 — DDF development branch
 
 - Added signed directional-distance prediction after native and sparse CNLS

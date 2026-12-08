@@ -6,7 +6,7 @@ program define _stonedddf_qle_raw, rclass
     tempvar score rawu
     tempname held
     _estimates hold `held', restore nullok copy
-    capture noisily _stoned_fit `varlist' `if' `in', method(qle) ///
+    capture noisily _stoned_fit `varlist' `if' `in', implementation(pystoned) method(qle) ///
         frontier(`frontier') cet(mult) invalid(raw) pythonexec(`"`pythonexec'"') ///
         generate(`score') inefficiency(`rawu')
     local code=_rc

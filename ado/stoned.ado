@@ -1,4 +1,4 @@
-*! version 0.4.3-integrated1 06oct2026
+*! version 0.5.0 08dec2026
 program define stoned, eclass sortpreserve
     version 16
     syntax varname(max=1 numeric) [if] [in], ///
@@ -13,10 +13,10 @@ program define stoned, eclass sortpreserve
     if "`invalid'"=="" local invalid refuse
     local invalid=lower("`invalid'")
     if !inlist("`invalid'","refuse","raw") exit 198
-    if lower("`implementation'")=="legacy" & "`invalid'"=="raw" exit 198
     marksample touse
-    if "`implementation'" == "" local implementation "pystoned"
+    if "`implementation'" == "" local implementation "legacy"
     local implementation=lower("`implementation'")
+    if lower("`implementation'")=="legacy" & "`invalid'"=="raw" exit 198
     if "`frontier'" == "" local frontier "production"
     local frontier=lower("`frontier'")
     if "`cet'" == "" local cet "addi"
@@ -189,7 +189,7 @@ program define _stoned_qle_raw, rclass
     tempvar score rawu
     tempname held
     _estimates hold `held', restore nullok copy
-    capture noisily _stoned_fit `varlist' `if' `in', method(qle) ///
+    capture noisily _stoned_fit `varlist' `if' `in', implementation(pystoned) method(qle) ///
         frontier(`frontier') cet(mult) invalid(raw) pythonexec(`"`pythonexec'"') ///
         generate(`score') inefficiency(`rawu')
     local code=_rc

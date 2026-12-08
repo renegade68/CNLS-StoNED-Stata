@@ -1,7 +1,7 @@
 {smcl}
 {* Public packaging documentation revision 25oct2026; estimator unchanged.}{...}
-{* *! version 0.4.3-integrated1-doc1 24oct2026}{...}
-{title:stoned -- pyStoNED reproduction, raw diagnostics, and legacy estimates}
+{* *! version 0.5.0 08dec2026}{...}
+{title:stoned -- BC efficiency scores and pyStoNED reproduction}
 
 {pstd}
 The reference is the unmodified JSS pyStoNED 0.7.3 release.
@@ -19,8 +19,10 @@ QLE uses a source-checked external Python process with the published optimizer.
 
 {title:Default and reference scope}
 {pstd}
-Defaults are {cmd:implementation(pystoned) method(mm) frontier(production)
-cet(addi)}. ADDI requires {cmd:outcome(y)}: the original outcome on the
+The default is {cmd:implementation(legacy) method(mm) frontier(production)}.
+It reports the Battese-Coelli score E[exp(-u)|z].
+For the previous default, request {cmd:implementation(pystoned)}. Its default
+ADDI mapping requires {cmd:outcome(y)}: the original outcome on the
 same estimation sample, in the same units as the residual. Missing or zero y
 is refused without silently reducing the residual sample.
 {cmd:method(mom)} is an alias for {cmd:method(mm)}.
@@ -101,11 +103,11 @@ implementation; its old default wording applies only within legacy mode.
 
 {title:Examples}
 {phang2}{cmd:convnls y, inputs(x1 x2) generate(ehat)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) generate(te)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) method(qle) pythonexec("/path/to/python") generate(te_qle)}{p_end}
-{phang2}{cmd:stoned ehat, outcome(y) method(qle) invalid(raw) pythonexec("/path/to/python") generate(ref_score)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(pystoned) outcome(y) generate(te)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(pystoned) outcome(y) method(qle) pythonexec("/path/to/python") generate(te_qle)}{p_end}
+{phang2}{cmd:stoned ehat, implementation(pystoned) outcome(y) method(qle) invalid(raw) pythonexec("/path/to/python") generate(ref_score)}{p_end}
 {phang2}{cmd:display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)}{p_end}
-{phang2}{cmd:stoned ehat, implementation(legacy) generate(te_bc)}{p_end}
+{phang2}{cmd:stoned ehat, generate(te_bc)}{p_end}
 {phang2}{cmd:stoned ehat, implementation(legacy) method(psl) generate(te_psl)}{p_end}
 {phang2}{cmd:stoned ehat, implementation(legacy) outcome(y) diagnose pythonexec("/path/to/python") generate(te_bc_diag)}{p_end}
 {phang2}{cmd:stoned ehat, implementation(legacy) cet(mult) diagnose pythonexec("/path/to/python") generate(te_bc_mult)}{p_end}
