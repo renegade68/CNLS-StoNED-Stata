@@ -28,7 +28,7 @@
 {syntab:Required}
 {synopt:{cmdab:in:puts(}{it:varlist}{cmd:)}}input variables{p_end}
 {syntab:Model}
-{synopt:{opt cet(addi|mult)}}additive (default) or experimental single-input multiplicative production VRS fit{p_end}
+{synopt:{opt cet(addi|mult)}}additive (default) or experimental multiplicative production fit (one or two inputs under VRS or CRS){p_end}
 {synopt:{cmdab:front:ier(}{it:string}{cmd:)}}frontier type: {bf:production} (default) or {bf:cost}{p_end}
 {synopt:{cmd:context(}{it:varlist} [{cmd:, ci(}{it:method}{cmd:)}]{cmd:)}}common contextual coefficients; experimental interval methods: {cmd:jk2011} and {cmd:kjs2015}{p_end}
 {synopt:{opt vce(string)}}legacy context covariance diagnostic: {bf:none} (default), {bf:ols}, or {bf:robust}; not validated inference{p_end}
@@ -62,27 +62,67 @@
 {title:Experimental multiplicative production model}
 {pstd}
 {cmd:convnls y, inputs(x) cet(mult) generate(eps) fitted(f)} fits a positive,
-nondecreasing, concave function of one input in levels. It minimizes the sum
+nondecreasing, concave function in input levels. It minimizes the sum
 of squared log residuals. Each selected outcome must be positive. Tied
 input values share one fitted level, with every observation contributing to
 the objective. The fitted variable is in outcome units and {cmd:eps} equals
-log(y) minus log(f). The generated slope and intercept describe a supporting
+log(y) minus log(f). With one input, the generated slope and intercept describe a supporting
 line in levels (right segment at an interior knot, left at the last knot).
 Use {cmd:stoned eps} for the default production MM/BC decomposition. For
 the public second-stage score request {cmd:implementation(pystoned) cet(mult)}.
 
 {pstd}
-This mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
+For constant returns to scale with one strictly positive input, use
+{cmd:convnls y, inputs(x) cet(mult) rts(crs) fitted(f) generate(eps)}.
+The frontier is f(x) = beta*x. The fitted slope is
+exp(mean(log(y)-log(x))) over the estimation sample, and the intercept is zero.
+Pass {cmd:eps} to {cmd:stoned} for the production MM/BC decomposition.
+The closed-form fit reports {cmd:e(inner_iter)} = 0 and
+{cmd:e(stop_reason)} = {cmd:closed_form}. Its {cmd:e(logfit_error_bound)}
+is the largest absolute discrepancy between log(f)-log(x) and the fitted log slope.
+
+{pstd}
+With two strictly positive inputs, {cmd:inputs(x1 x2) cet(mult) rts(crs)}
+fits output per unit of x1 as a function of x2/x1. The function is concave
+and nondecreasing, and each supporting line has a nonnegative intercept.
+In the original units, {cmd:_convnls_alpha} is zero and the two
+{cmd:_convnls_beta} variables are nonnegative supporting slopes.
+{cmd:e(n_knots)} counts distinct observed input ratios. Observations on
+the same ray share a fitted output per unit of x1 and each observation
+contributes to log RSS. Individual slopes can be nonunique, particularly
+when the sample contains only one ray. The solver checks the log-fit error
+bound and the supporting planes before saving estimates.
+
+{pstd}
+The default VRS mode accepts {cmd:if}, {cmd:in}, {cmd:frontier(production)}, {cmd:rts(vrs)},
 {cmd:generate()}, {cmd:fitted()}, {cmd:tolerance()} and {cmd:maxiter()}.
 The defaults are 1e-7 for the numerical bound on the maximum log-fitted error
 and 2000 active-set iterations. {cmd:e(rss)} is the observation-level log RSS.
 {cmd:e(logfit_error_bound)} uses a dual bound for the convex log-level
 problem. {cmd:e(max_viol)} measures the largest positive log-shape violation.
-{cmd:e(n_knots)} counts distinct training inputs. Distinct inputs retain their
+{cmd:e(n_knots)} counts distinct training inputs. For one input, distinct inputs retain their
 original spacing. On closely spaced inputs the solver works with fitted levels
 at the active knots and computes supporting slopes from the fitted spline basis.
 Memory use grows quadratically
 with that count. A numerical failure returns error 430 before saving outputs.
+
+{pstd}
+For two inputs under VRS, specify {cmd:inputs(x1 x2)}. Observations with the same input
+pair share a fitted level. At each pair, {cmd:_convnls_alpha},
+{cmd:_convnls_beta1} and {cmd:_convnls_beta2} describe one supporting plane
+in outcome units. Multiple slopes can support the same fitted levels.
+The prototype enumerates mixtures of up to three input pairs at each target.
+In the worst case the number of candidates grows as the fourth power of
+the number of distinct input pairs. On repeated sweeps, the solver reuses
+mixture weights within an 8 MiB table budget. If the initial levels violate
+monotonicity or concavity by more than the requested log-scale tolerance,
+the solver can begin saving weights during its first sweep. If the full table exceeds this
+budget, it stores complete sets of weights for the input pairs with the fewest
+candidates and recomputes weights for the remaining pairs. Use this mode for
+small sets of input pairs.
+Nearly collinear inputs can reach the iteration limit even with few distinct
+pairs. In that case the command reports the last log-fit error bound and
+returns error 430 before saving fitted values.
 
 {marker description}{...}
 {title:Description}
@@ -651,6 +691,42 @@ The nominal level here is 95%. See {help convnls##ci_coverage:reference simulati
 {phang2}{stata gen double y=(.5+sqrt(x))*exp(.12*rnormal()-abs(.22*rnormal())):. gen double y=(.5+sqrt(x))*exp(.12*rnormal()-abs(.22*rnormal()))}{p_end}
 {phang2}{stata convnls y, inputs(x) cet(mult) generate(logeps) fitted(levelhat):. convnls y, inputs(x) cet(mult) generate(logeps) fitted(levelhat)}{p_end}
 {phang2}{stata stoned logeps, generate(bc):. stoned logeps, generate(bc)}{p_end}
+
+{pstd}
+{ul:Example 9: Two-input multiplicative production fit and BC efficiency scores}
+{pstd}
+The simulated sample has 225 observations at nine input pairs. {cmd:levelhat}
+is the fitted output level, {cmd:logeps} is the log residual, and {cmd:bc} is
+the Battese-Coelli estimate of technical efficiency.
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set seed 7319:. set seed 7319}{p_end}
+{phang2}{stata set obs 225:. set obs 225}{p_end}
+{phang2}{stata gen double x1=1+mod(_n-1,3):. gen double x1=1+mod(_n-1,3)}{p_end}
+{phang2}{stata gen double x2=1+mod(floor((_n-1)/3),3):. gen double x2=1+mod(floor((_n-1)/3),3)}{p_end}
+{phang2}{stata gen double y=(1+sqrt(x1)+sqrt(x2))*exp(.08*rnormal()-abs(.22*rnormal())):. gen double y=(1+sqrt(x1)+sqrt(x2))*exp(.08*rnormal()-abs(.22*rnormal()))}{p_end}
+{phang2}{stata convnls y, inputs(x1 x2) cet(mult) fitted(levelhat) generate(logeps):. convnls y, inputs(x1 x2) cet(mult) fitted(levelhat) generate(logeps)}{p_end}
+{phang2}{stata stoned logeps, generate(bc):. stoned logeps, generate(bc)}{p_end}
+{phang2}{stata summarize bc:. summarize bc}{p_end}
+
+{pstd}
+{ul:Example 10: Predicting output for a held-out observation under two-input CRS}
+{pstd}
+Observation 3 has inputs (2, 3). Fit the production frontier to the other
+five observations. Evaluate each saved supporting plane at (2, 3) and take
+the minimum to obtain the predicted output level. In this constructed example
+the input ratio 3/2 lies inside the training range and the prediction rounds to 7.
+Outside the training range of x2/x1, this calculation extrapolates using the
+saved planes. Other supporting planes can agree on the training fits and give
+different extrapolations.
+{phang2}{stata clear:. clear}{p_end}
+{phang2}{stata set obs 6:. set obs 6}{p_end}
+{phang2}{stata generate double x1 = 1 + mod(_n,2):. generate double x1 = 1 + mod(_n,2)}{p_end}
+{phang2}{stata generate double x2 = x1*_n/2:. generate double x2 = x1*_n/2}{p_end}
+{phang2}{stata generate double y = min(2*x1+x2, 3*x1+0.5*x2):. generate double y = min(2*x1+x2, 3*x1+0.5*x2)}{p_end}
+{phang2}{stata convnls y if _n != 3, inputs(x1 x2) cet(mult) rts(crs) fitted(levelhat):. convnls y if _n != 3, inputs(x1 x2) cet(mult) rts(crs) fitted(levelhat)}{p_end}
+{phang2}{stata generate double at_target = _convnls_beta1*x1[3] + _convnls_beta2*x2[3] if e(sample):. generate double at_target = _convnls_beta1*x1[3] + _convnls_beta2*x2[3] if e(sample)}{p_end}
+{phang2}{stata summarize at_target, meanonly:. summarize at_target, meanonly}{p_end}
+{phang2}{stata display r(min):. display r(min)}{p_end}
 
 {pstd}
 {ul:Residual provenance for StoNED.}

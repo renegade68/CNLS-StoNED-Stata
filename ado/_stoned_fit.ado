@@ -468,7 +468,7 @@ program define _stoned_fit, eclass sortpreserve
     }
     local sigma2_tot = `sigma_u'^2 + `sigma_v'^2
     if (`sigma2_tot' > 0) {
-        di as text "Share of u (%%):      " as result ///
+        di as text "Share of u (%):       " as result ///
             %10.1f (`sigma_u'^2 / `sigma2_tot' * 100)
     }
     if "`method'" == "psl" {

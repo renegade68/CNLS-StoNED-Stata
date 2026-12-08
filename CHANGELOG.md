@@ -5,6 +5,13 @@
 - Added `convnls, cet(mult)` for a single-input, monotone production frontier
   under VRS. The fit returns levels and log residuals for scalar StoNED.
   See example 8 in `help convnls`.
+- Extended the experimental production VRS fit to two inputs for small sets
+  of distinct input pairs. Example 9 in `help convnls` runs both stages.
+- Added the closed-form single-input `cet(mult) rts(crs)` production fit
+  and CRS provenance for the generated log residuals.
+- Extended multiplicative production CRS to two strictly positive inputs,
+  with a certified ratio fit and nonnegative input slopes. Example 10 shows
+  how to evaluate the fitted frontier at a held-out input pair.
 
 ## 2026-12-08 — CNLS intervals and solver update
 

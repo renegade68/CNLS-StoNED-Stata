@@ -35,7 +35,7 @@ display e(parameter_valid) " " e(score_valid) " " e(estimate_valid)
 synthetic example. Choose unused output names; scalar commands can replace
 existing output variables.
 
-For an experimental multiplicative production model with one input, positive
+For an experimental multiplicative production model with one or two inputs, positive
 outcomes and variable returns to scale, use the following commands:
 
 ```stata
@@ -44,9 +44,15 @@ stoned logeps, generate(bc)
 ```
 
 `levelhat` is in outcome units. The residual is `ln(y) - ln(levelhat)`.
-The fit and default BC scoring run in Stata. Example 8 in `help convnls`
-generates its own data. To apply the pyStoNED second-stage scoring convention
+Use `inputs(x1 x2)` for the two-input prototype. It is intended for small numbers of distinct input pairs.
+The fit and default BC scoring run in Stata. Examples 8 and 9 in `help convnls` generate their own data and run both stages
+for one and two inputs, respectively. To apply the pyStoNED second-stage scoring convention
 to these log residuals, specify `implementation(pystoned) cet(mult)`.
+
+With one or two strictly positive inputs, add `rts(crs)` to fit a constant-returns
+production frontier. With two inputs, the fit pools observations by input ratio
+and returns two nonnegative supporting slopes in the original units. Example 10 in `help convnls` uses those slopes to predict output for a held-out observation. Pass the resulting log residuals to
+`stoned` as above.
 
 Scalar `stoned` defaults to method of moments with the Battese–Coelli
 conditional score, E[exp(−u) | z]. To reproduce the prior public default,

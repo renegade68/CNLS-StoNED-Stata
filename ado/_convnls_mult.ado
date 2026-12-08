@@ -1,11 +1,14 @@
 *! Experimental scalar multiplicative CNLS, 08dec2026
 program define _convnls_mult, eclass sortpreserve
     version 16
-    syntax varname(numeric) [if] [in], INputs(varname numeric) CET(string) ///
+    syntax varname(numeric) [if] [in], INputs(varlist numeric min=1 max=2) CET(string) ///
         [FRONTier(string) RTS(string) GENerate(name) FITted(name) ///
          TOLerance(real 1e-7) MAXiter(integer 2000)]
-    if !inlist(lower("`frontier'"), "", "production") | !inlist(lower("`rts'"), "", "vrs") {
-        di as error "cet(mult) supports a monotone production frontier with VRS"
+    local m : word count `inputs'
+    local rts=lower("`rts'")
+    if "`rts'"=="" local rts vrs
+    if !inlist(lower("`frontier'"), "", "production") | !inlist("`rts'", "vrs", "crs") {
+        di as error "cet(mult) supports a monotone production frontier with rts(vrs) or rts(crs)"
         exit 198
     }
     if missing(`tolerance') | `tolerance'<=0 | missing(`maxiter') | `maxiter'<1 error 198
@@ -19,9 +22,21 @@ program define _convnls_mult, eclass sortpreserve
         di as error "cet(mult) requires strictly positive outcomes"
         exit 459
     }
+    if "`rts'"=="crs" {
+        foreach input of local inputs {
+            quietly count if `touse' & `input'<=0
+            if r(N) {
+                di as error "cet(mult) with rts(crs) requires strictly positive inputs"
+                exit 459
+            }
+        }
+    }
     if "`generate'"=="" local generate _convnls_resid
     if "`fitted'"=="" local fitted _convnls_fitted
+    local distinct : list uniq inputs
+    if "`distinct'"!="`inputs'" error 198
     local outputs `generate' `fitted' _convnls_alpha _convnls_beta1
+    if `m'==2 local outputs `outputs' _convnls_beta2
     local unique : list uniq outputs
     local protected `varlist' `inputs'
     local conflicts : list outputs & protected
@@ -30,14 +45,35 @@ program define _convnls_mult, eclass sortpreserve
         capture confirm variable `name', exact
         if _rc confirm new variable `name', exact
     }
-    tempvar residual level intercept slope
+    tempvar residual level intercept slope second_slope
     tempname stats
-    foreach tmp in residual level intercept slope {
-        quietly gen double ``tmp''=.
+    local temporary `residual' `level' `intercept' `slope'
+    local solver _cnls_mult_fit
+    local version 0.5.4-mult2
+    if `m'==2 {
+        local temporary `temporary' `second_slope'
+        local solver _cnls_mult_fit2
+        local version 0.5.4-mult2x
+        if "`rts'"=="crs" {
+            local solver _cnls_mult_crs2
+            local version 0.5.4-mult2crs
+        }
     }
-    mata: _cnls_mult_fit("`inputs'", "`varlist'", "`touse'", "`residual' `level' `intercept' `slope'", ///
+    foreach tmp of local temporary {
+        quietly gen double `tmp'=.
+    }
+    local stop_reason optimality_bound
+    if "`rts'"=="crs" & `m'==1 {
+        local version 0.5.4-mult1crs
+        local stop_reason closed_form
+        mata: _cnls_mult_crs("`inputs'", "`varlist'", "`touse'", "`temporary'", `tolerance', "`stats'")
+    }
+    else mata: `solver'("`inputs'", "`varlist'", "`touse'", "`temporary'", ///
         `tolerance', `maxiter', "`stats'")
     if missing(`stats'[1,1]) {
+        if `m'==2 & `stats'[1,2]==`maxiter' {
+            di as error "multiplicative fit reached maxiter() with log-fit error bound " %10.3g `stats'[1,4]
+        }
         di as error "multiplicative fit failed its numerical checks; outputs were not saved"
         exit 430
     }
@@ -47,19 +83,22 @@ program define _convnls_mult, eclass sortpreserve
         capture confirm variable `name', exact
         if !_rc drop `name'
     }
-    rename (`residual' `level' `intercept' `slope') (`outputs')
+    rename (`temporary') (`outputs')
     label variable `generate' "CNLS log residual: log(y) - log(fitted)"
     label variable `fitted' "Multiplicative CNLS fitted level"
     label variable _convnls_alpha "Level-scale supporting line intercept"
-    label variable _convnls_beta1 "Level-scale supporting slope for `inputs'"
+    forvalues j=1/`m' {
+        local input : word `j' of `inputs'
+        label variable _convnls_beta`j' "Level-scale supporting slope for `input'"
+    }
     char `generate'[cnls_schema] "1"
-    char `generate'[cnls_version] "0.5.4-mult2"
+    char `generate'[cnls_version] "`version'"
     char `generate'[cnls_converged] "1"
     char `generate'[cnls_inner_status] "1"
     char `generate'[cnls_frontier] "production"
-    char `generate'[cnls_rts] "vrs"
+    char `generate'[cnls_rts] "`rts'"
     char `generate'[cnls_n] "`N'"
-    char `generate'[cnls_stop_reason] "optimality_bound"
+    char `generate'[cnls_stop_reason] "`stop_reason'"
     char `generate'[cnls_signature] "`signature'"
     char `generate'[cnls_cet] "mult"
     ereturn post, esample(`touse') properties("")
@@ -76,19 +115,473 @@ program define _convnls_mult, eclass sortpreserve
     ereturn local fitted_var "`fitted'"
     ereturn local residual_schema "1"
     ereturn local residual_signature "`signature'"
-    ereturn local version "0.5.4-mult2"
-    ereturn local stop_reason "optimality_bound"
+    ereturn local version "`version'"
+    ereturn local stop_reason "`stop_reason'"
     ereturn local frontier production
-    ereturn local rts vrs
+    ereturn local rts "`rts'"
     ereturn local cet mult
     ereturn local cmd convnls
-    di as text "Multiplicative CNLS (production VRS), N = " as result e(N) ///
+    local scale=upper("`rts'")
+    di as text "Multiplicative CNLS (production `scale'), N = " as result e(N) ///
         as text "   log-residual RSS = " as result %12.7g e(rss)
 end
 
 version 16
 mata:
 mata set matastrict on
+// On the positive input ray, homogeneity gives f(x)=beta*x. Least
+// squares in log levels fits one common intercept to log(y)-log(x).
+void _cnls_mult_crs(string scalar xv,string scalar yv,string scalar sample,
+    string scalar out,real scalar tol,string scalar stats)
+{
+    real colvector ix,x,logy,logx,level,res
+    real scalar b,beta,bound,rss,n
+    st_matrix(stats,J(1,5,.))
+    ix=selectindex(st_data(.,sample))
+    x=st_data(ix,xv)
+    logx=ln(x)
+    logy=ln(st_data(ix,yv))
+    b=mean(logy-logx)
+    beta=exp(b)
+    if (missing(beta) | beta<=0) return
+    level=beta*x
+    if (hasmissing(level) | min(level)<=0) return
+    bound=max(abs((ln(level)-logx):-b))
+    if (missing(bound) | bound>tol) return
+    res=logy-ln(level)
+    rss=quadcross(res,res)
+    if (missing(rss)) return
+    n=rows(ix)
+    st_store(ix,tokens(out),(res,level,J(n,1,0),J(n,1,beta)))
+    st_matrix(stats,(rss,0,rows(uniqrows(sort(x,1))),bound,0))
+}
+
+// The three columns hold coefficients at offsets -1, 0, +1 from idx.
+// Expand only for the rank-handling fallback.
+real colvector _cmcrs_dense_qr(real matrix band,real colvector idx,
+    real colvector w,real colvector normal)
+{
+    real matrix design
+    real scalar j,h,i
+    design=J(rows(w),rows(idx),0)
+    for (j=1;j<=rows(idx);j++) {
+        for (h=-1;h<=1;h++) {
+            i=idx[j]+h
+            if (i>=1 & i<=rows(w)) design[i,j]=band[j,h+2]/sqrt(w[i])
+        }
+    }
+    return(qrsolve(design,-normal:/sqrt(w)))
+}
+
+real colvector _cmcrs_residual(real matrix band,real colvector idx,
+    real colvector lambda,real colvector normal)
+{
+    real scalar h,k
+    real colvector r,sites
+    k=rows(normal)
+    r=0 \ normal \ 0
+    for (h=1;h<=3;h++) {
+        sites=idx:+(h-1)
+        r[sites]=r[sites]+band[,h]:*lambda
+    }
+    return(r[|2\k+1|])
+}
+
+// Insert weighted observation rows into a QR factor with two
+// superdiagonals. Column j is supported only at knot idx[j] and its
+// neighbors. Earlier rows cannot introduce a column past the current row's
+// rightmost knot, even after constraints have been dropped.
+real colvector _cmcrs_qr(real matrix band,real colvector idx,real colvector w,
+    real colvector normal)
+{
+    real scalar k,m,i,j,first,last,h,z,radius,cs,sn,rhs,tmp,offset
+    real matrix R
+    real rowvector work
+    real colvector b,scale
+    k=rows(w)
+    m=rows(idx)
+    if (m==k) return(_cmcrs_dense_qr(band,idx,w,normal))
+    R=J(m,3,0)
+    b=J(m,1,0)
+    scale=1:/sqrt(w)
+    first=1
+    last=0
+    for (i=1;i<=k;i++) {
+        while (first<=m) {
+            if (idx[first]>=i-1) break
+            first++
+        }
+        while (last<m) {
+            if (idx[last+1]>i+1) break
+            last++
+        }
+        if (last<first) continue
+        work=J(1,last-first+1,0)
+        for (j=first;j<=last;j++) work[j-first+1]=band[j,i-idx[j]+2]*scale[i]
+        rhs=-normal[i]*scale[i]
+        for (j=first;j<=last;j++) {
+            offset=j-first+1
+            z=work[offset]
+            if (z==0) continue
+            radius=sqrt(R[j,1]^2+z^2)
+            cs=R[j,1]/radius
+            sn=z/radius
+            R[j,1]=radius
+            for (h=1;h<=last-j;h++) {
+                tmp=work[offset+h]
+                work[offset+h]=cs*tmp-sn*R[j,h+1]
+                R[j,h+1]=cs*R[j,h+1]+sn*tmp
+            }
+            tmp=b[j]
+            b[j]=cs*tmp+sn*rhs
+            rhs=cs*rhs-sn*tmp
+        }
+    }
+    // Nearly dependent constraints need the rank handling of dense QR.
+    if (min(R[,1])<=sqrt(epsilon(1))*max(R[,1]) | hasmissing(R))
+        return(_cmcrs_dense_qr(band,idx,w,normal))
+    for (j=m;j>=1;j--) {
+        for (h=1;h<=min((2,m-j));h++) b[j]=b[j]-R[j,h+1]*b[j+h]
+        b[j]=b[j]/R[j,1]
+    }
+    return(b)
+}
+
+// The log-knot constraints are convex: first-segment intercept >= 0,
+// concavity at interior knots, and final-segment slope >= 0. Any
+// nonnegative multipliers give a strong-convexity error certificate.
+real scalar _cmcrs_bound(real colvector t,real colvector f,real colvector c,
+    real colvector err,real colvector w,real scalar refit,real scalar tol,
+    real colvector base_lambda)
+{
+    real scalar k,i,j,left,right,v,comp
+    real colvector normal,idx,lambda,slack,keep,residual
+    real matrix band
+    k=rows(t)
+    normal=w:*err
+    comp=0
+    idx=selectindex(c:==0)
+    // A fitted bend can move between nearly coincident sites. Interior
+    // constraints with nonzero slack still certify the fit through comp.
+    if (refit==2 & k>2) idx=(2::(k-1))
+    if (k>1 & length(idx)) {
+        band=J(rows(idx),3,0)
+        slack=J(rows(idx),1,0)
+        for (j=1;j<=rows(idx);j++) {
+            i=idx[j]
+            if (i==1) {
+                band[j,2]=-1
+                band[j,3]=1
+            }
+            else if (i==k) {
+                band[j,1]=1
+                band[j,2]=-1
+            }
+            else {
+                left=(t[i+1]-t[i])/(t[i+1]-t[i-1])*f[i-1]
+                right=(t[i]-t[i-1])/(t[i+1]-t[i-1])*f[i+1]
+                v=left+right
+                band[j,1]=left/v
+                band[j,2]=-1
+                band[j,3]=right/v
+                // A zero ramp coefficient makes this constraint exactly
+                // binding in the represented spline. Subtracting rounded
+                // log levels invents slack that large multipliers amplify.
+                if (c[i]>0) slack[j]=ln(v)-ln(f[i])
+            }
+        }
+        // The first refit starts with exactly the base system for this
+        // iterate. Save its unconstrained solution before any clipping.
+        if (refit==1) {
+            lambda=base_lambda
+        }
+        else {
+            lambda=_cmcrs_qr(band,idx,w,normal)
+            if (refit==0) base_lambda=lambda
+        }
+        // Nearly dependent constraint normals can give a large negative
+        // multiplier. Refit the remaining columns before clipping.
+        while (refit & !hasmissing(lambda) & min(lambda)<0 & rows(lambda)>1) {
+            // Deleting columns cannot reduce the least-squares residual.
+            // Allow rounding margin before skipping further subset solves.
+            // The returned certificate still uses nonnegative multipliers.
+            residual=_cmcrs_residual(band,idx,lambda,normal)
+            if (quadcross(residual,1:/w,residual)>4*tol^2*min(w)) break
+            keep=selectindex(lambda:==min(lambda))
+            keep=selectindex((1::rows(lambda)):!=keep[1])
+            idx=idx[keep]
+            band=band[keep,.]
+            slack=slack[keep]
+            lambda=_cmcrs_qr(band,idx,w,normal)
+        }
+        if (hasmissing(lambda)) return(.)
+        lambda=rowmax((lambda,J(rows(lambda),1,0)))
+        normal=_cmcrs_residual(band,idx,lambda,normal)
+        comp=quadcross(lambda,abs(slack))
+    }
+    return(sqrt((quadcross(normal,1:/w,normal)+2*comp)/min(w)))
+}
+
+// Compare feasible knot additions in level units. A unit-height tent is
+// zero at the existing ramp knots, rises from the origin on the first
+// interval, and stays flat after the last knot when there is no right knot.
+real scalar _cmcrs_enter(real colvector t,real colvector active,real colvector v)
+{
+    real scalar k,j,h,left,right,lo,hi,start,last,rise,fall,best,enter,margin,guard
+    real colvector knots,part,tent,score,contenders
+    k=rows(t)
+    knots=selectindex(active :& ((1::k):>1))
+    // Sentinels identify the first interval and the flat tail.
+    if (length(knots)) knots=0 \ knots \ (k+1)
+    else knots=(0 \ (k+1))
+    score=J(k,1,.)
+    for (h=2;h<=rows(knots);h++) {
+        left=knots[h-1]
+        right=knots[h]
+        start=left+1
+        last=min((right-1,k))
+        if (start>last) continue
+        lo=0
+        if (left) lo=t[left]
+        rise=0
+        for (j=start;j<=last;j++) {
+            // Rescale the rising half of the preceding tent to the new peak.
+            if (j>start) rise=rise*((t[j-1]-lo)/(t[j]-lo))
+            rise=rise+v[j]
+            score[j]=rise
+        }
+        fall=0
+        if (right<=k) hi=t[right]
+        for (j=last;j>=start;j--) {
+            score[j]=score[j]+fall
+            fall=fall+v[j]
+            if (right<=k & j>start) fall=fall*((hi-t[j])/(hi-t[j-1]))
+        }
+        if (start==1) {
+            // The intercept candidate has no rising half.
+            if (active[1]) score[1]=.
+            else if (right<=k) score[1]=quadcross(1:-t[|1\right|]/hi,v[|1\right|])
+        }
+    }
+    // Re-evaluate plausible minima with the original inner product in knot
+    // order. Include zero in the comparison to preserve the no-entry case.
+    guard=8*k*epsilon(1)*sum(abs(v))
+    contenders=selectindex((score:<.) :& (score:<=min((0,min(score)))+guard))
+    enter=best=0
+    h=2
+    for (start=1;start<=length(contenders);start++) {
+        j=contenders[start]
+        while (knots[h]<j) h++
+        left=knots[h-1]
+        right=knots[h]
+        lo=0
+        if (left) lo=t[left]
+        part=(max((1,left))::min((k,right)))
+        if (j==1) tent=J(rows(part),1,1)
+        else tent=rowmin(((t[part]:-lo)/(t[j]-lo),J(rows(part),1,1)))
+        if (right<=k) {
+            hi=t[right]
+            if (j==1) tent=1:-t[part]/hi
+            else tent=rowmin((tent,(hi:-t[part])/(hi-t[j])))
+        }
+        margin=quadcross(tent,v[part])
+        if (margin<best) {
+            best=margin
+            enter=j
+        }
+    }
+    return(enter)
+}
+
+// A capped ramp contributes its full coefficient after its knot and
+// c[j]*t[i]/t[j] before it. Anchor the unsaturated tail at the next
+// nonzero coefficient to avoid chaining ratios across empty knots.
+real colvector _cmcrs_levels(real colvector t,real colvector c)
+{
+    real colvector f
+    real scalar i,anchor,tail,scaled
+    f=runningsum(c)
+    anchor=rows(t)
+    tail=0
+    for (i=rows(t);i>=1;i--) {
+        scaled=(t[i]/t[anchor])*tail
+        f[i]=f[i]+scaled
+        if (c[i]!=0) {
+            tail=c[i]+scaled
+            anchor=i
+        }
+    }
+    return(f)
+}
+
+// F=x1*g(x2/x1). A constant and nonnegative capped ramps span the
+// monotone concave ratio fits whose supporting intercepts are nonnegative.
+void _cnls_mult_crs2(string scalar xv,string scalar yv,string scalar sample,
+    string scalar out,real scalar tol,real scalar maxit,string scalar stats)
+{
+    real matrix x,groups,Jact,planes,obs
+    real colvector ix,t,perm,ratio,logy,y,target,w,group,c,active,f,err
+    real colvector idx,step,trial,delta,a1,b2,level,res,plane,node,part
+    real colvector base_lambda
+    real scalar h,last,lo,previous,next,checkbound,scale_limit
+    real scalar k,n,i,j,center,iter,bound,loss,alpha,limit,block,dir,enter,viol,rss
+    st_matrix(stats,J(1,5,.))
+    ix=selectindex(st_data(.,sample))
+    x=st_data(ix,tokens(xv))
+    ratio=x[,2]:/x[,1]
+    if (hasmissing(ratio) | min(ratio)<=0) return
+    perm=order(ratio,1)
+    ix=ix[perm]
+    x=x[perm,.]
+    ratio=ratio[perm]
+    logy=ln(st_data(ix,yv))
+    y=logy-ln(x[,1])
+    groups=panelsetup(ratio,1)
+    t=ratio[groups[,1],1]
+    k=rows(t)
+    n=rows(ix)
+    center=mean(y)
+    group=J(n,1,.)
+    w=(groups[,2]-groups[,1]:+1)/n
+    target=J(k,1,.)
+    for (i=1;i<=k;i++) {
+        group[|groups[i,1]\groups[i,2]|]=J(groups[i,2]-groups[i,1]+1,1,i)
+        target[i]=mean(y[|groups[i,1]\groups[i,2]|])-center
+    }
+    // Every log-constraint normal sums to zero. Cauchy-Schwarz gives
+    // |sum(w*err)| / sqrt(sum(w)*min(w)) as a certificate lower bound.
+    scale_limit=2*tol*sqrt(sum(w)*min(w))
+    c=active=J(k,1,0)
+    c[1]=active[1]=1
+    for (iter=1;iter<=maxit;iter++) {
+        f=_cmcrs_levels(t,c)
+        if (hasmissing(f) | min(f)<=0) return
+        err=ln(f)-target
+        checkbound=(iter==maxit | abs(quadcross(w,err))<=scale_limit)
+        if (checkbound) {
+            base_lambda=J(0,1,.)
+            bound=_cmcrs_bound(t,f,c,err,w,0,tol,base_lambda)
+            if (missing(bound)) return
+            if (bound<=tol) break
+        }
+        idx=selectindex(active)
+        // Parameterize the restricted spline by levels at active knots.
+        // A free intercept is a node at the origin. With no intercept the
+        // first segment passes through zero; after the last node it is flat.
+        Jact=J(k,rows(idx),0)
+        last=0
+        lo=0
+        for (h=1;h<=rows(idx);h++) {
+            j=idx[h]
+            if (j==1) continue
+            part=(max((last,1))::j)
+            Jact[part,h]=(t[part]:-lo)/(t[j]-lo)
+            if (h>1) Jact[part,h-1]=(t[j]:-t[part])/(t[j]-lo)
+            last=j
+            lo=t[j]
+        }
+        part=(max((last,1))::k)
+        Jact[part,rows(idx)]=J(rows(part),1,1)
+        Jact=Jact:/f
+        node=qrsolve(Jact:*sqrt(w),-err:*sqrt(w))
+        if (hasmissing(node)) return
+        step=J(k,1,0)
+        next=0
+        for (h=rows(idx);h>=1;h--) {
+            j=idx[h]
+            if (j==1) step[1]=node[h]
+            else {
+                previous=node[h]/t[j]
+                if (h>1) {
+                    lo=0
+                    if (idx[h-1]>1) lo=t[idx[h-1]]
+                    previous=(node[h]-node[h-1])/(t[j]-lo)
+                }
+                step[j]=t[j]*(previous-next)
+                next=previous
+            }
+        }
+        if (max(abs(Jact*node))<=min((1e-8,tol*.01))) {
+            if (checkbound) {
+                bound=_cmcrs_bound(t,f,c,err,w,1,tol,base_lambda)
+                if (bound<=tol) break
+                if (k>2) {
+                    bound=_cmcrs_bound(t,f,c,err,w,2,tol,base_lambda)
+                    if (bound<=tol) break
+                }
+            }
+            enter=_cmcrs_enter(t,active,w:*err:/f)
+            if (enter) {
+                active[enter]=1
+                continue
+            }
+        }
+        alpha=1
+        block=0
+        for (j=1;j<=k;j++) {
+            if (step[j]>=0) continue
+            limit=-c[j]/step[j]
+            if (limit<=alpha) {
+                alpha=limit
+                block=j
+            }
+        }
+        loss=.5*quadcross(err,w,err)
+        dir=quadcross(w:*err,Jact*node)
+        while (1) {
+            trial=c+alpha*step
+            if (block) trial[block]=0
+            delta=_cmcrs_levels(t,trial)
+            if (min(trial)>=0 & min(delta)>0 & !hasmissing(delta)) {
+                delta=ln(delta)-target
+                if (.5*quadcross(delta,w,delta)<=loss+1e-4*alpha*dir+1e-16*max((1,loss))) break
+            }
+            block=0
+            alpha=alpha/2
+            if (alpha<1e-15) return
+        }
+        c=trial
+        if (block) active[block]=0
+    }
+    if (iter>maxit) {
+        st_matrix(stats,(.,maxit,k,bound,.))
+        return
+    }
+    // At interior knots use the right segment; at the last use the left.
+    a1=J(k,1,c[1])
+    for (j=2;j<k;j++) a1[j]=a1[j-1]+c[j]
+    b2=J(k,1,0)
+    if (k>1) {
+        a1[k]=a1[k-1]
+        b2[k]=c[k]/t[k]
+        b2[k-1]=b2[k]
+        for (j=k-2;j>=1;j--) b2[j]=b2[j+1]+c[j+1]/t[j+1]
+    }
+    planes=(a1,b2)*exp(center)
+    if (hasmissing(planes) | min(planes)<0) return
+    level=rowsum(x:*planes[group,.])
+    if (hasmissing(level) | min(level)<=0) return
+    bound=bound+max(abs((ln(level)-ln(x[,1])):-(ln(f[group,1]):+center)))
+    if (bound>tol | missing(bound)) return
+    viol=0
+    for (i=1;i<=k;i++) {
+        // Consecutive knots on the same segment have identical supports.
+        // Check each new slope pair against every observation.
+        if (i>1) {
+            if (planes[i,1]==planes[i-1,1] & planes[i,2]==planes[i-1,2]) continue
+        }
+        plane=x*planes[i,.]'
+        if (hasmissing(plane) | min(plane)<=0) return
+        viol=max((viol,max(ln(level)-ln(plane))))
+    }
+    res=logy-ln(level)
+    rss=quadcross(res,res)
+    if (viol>1e-12 | missing(rss)) return
+    obs=(res,level,J(n,1,0),planes[group,.])
+    st_store(ix,tokens(out),obs)
+    st_matrix(stats,(rss,iter,k,bound,viol))
+}
+
 // Use fitted levels at positive-coefficient knots as free coordinates.
 // Inserting a slope change between two such knots adds a nonnegative tent
 // of unit height, zero at every free knot. Beyond the last free knot the
@@ -273,5 +766,462 @@ void _cnls_mult_fit(string scalar xv,string scalar yv,string scalar sample,strin
     if (hasmissing(obs) | missing(quadcross(res,res))) return
     st_store(rows_used,tokens(out),obs)
     st_matrix(stats,(quadcross(res,res),iter,k,certificate[1],certificate[2]))
+}
+
+// Compute the upper envelope of levels subject to free disposal. Every
+// extreme mixture uses at most three points (unit mass, two input budgets).
+// Count feasible mixtures on the first sweep. When storage is supplied,
+// record each in enumeration order to preserve the choice between tied planes.
+void _cm2_hull(real matrix x, real colvector f, real colvector upper, real matrix mix,
+    real matrix cache, real scalar count, | real colvector targets, real colvector keep,
+    real colvector sizes, real scalar offset)
+{
+    real scalar k,i,j,l,m,d,other,t,val,det,pivot,store,h,start,written
+    real colvector w
+    real rowvector u,v,r
+    k=rows(x)
+    count=0
+    written=0
+    if (args()==10) written=offset
+    if (args()==6) {
+        targets=1::k
+        keep=J(k,1,rows(cache)>0)
+        sizes=J(k,1,0)
+        upper=f
+        mix=I(k)
+    }
+    for (h=1;h<=rows(targets);h++) {
+        i=targets[h]
+        start=count
+        store=keep[i] & rows(cache)>0
+        for (j=1;j<=k;j++) {
+            if (j==i) continue
+            if (all(x[j,.]:<=x[i,.])) {
+                count++
+                if (store & written<rows(cache)) cache[++written,.]=(i,j,0,0,1,0,0)
+                if (f[j]>upper[i]) {
+                    upper[i]=f[j]
+                    mix[i,.]=J(1,k,0)
+                    mix[i,j]=1
+                }
+            }
+            r=x[i,.]-x[j,.]
+            for (l=j+1;l<=k;l++) {
+                if (l==i) continue
+                u=x[l,.]-x[j,.]
+                for (d=1;d<=2;d++) {
+                    if (u[d]==0) continue
+                    t=r[d]/u[d]
+                    other=3-d
+                    if (t<=0 | t>=1 | t*u[other]>r[other]) continue
+                    count++
+                    if (store & written<rows(cache)) cache[++written,.]=(i,j,l,0,1-t,t,0)
+                    val=(1-t)*f[j]+t*f[l]
+                    if (val>upper[i]) {
+                        upper[i]=val
+                        mix[i,.]=J(1,k,0)
+                        mix[i,(j,l)]=(1-t,t)
+                    }
+                }
+                for (m=l+1;m<=k;m++) {
+                    if (m==i) continue
+                    v=x[m,.]-x[j,.]
+                    det=quadcross(u',(v[2]\-v[1]))
+                    if (det==0) continue
+                    w=(quadcross(r',(v[2]\-v[1])) \ quadcross(u',(r[2]\-r[1])))/det
+                    // Back-substitute along the longest coordinate. Two
+                    // separate determinant ratios can lose the input budget
+                    // identity on nearly collinear triples.
+                    if (max(abs(u))>=max(abs(v))) {
+                        pivot=1+(abs(u[2])>abs(u[1]))
+                        w[1]=(r[pivot]-v[pivot]*w[2])/u[pivot]
+                    }
+                    else {
+                        pivot=1+(abs(v[2])>abs(v[1]))
+                        w[2]=(r[pivot]-u[pivot]*w[1])/v[pivot]
+                    }
+                    w=(1-sum(w))\w
+                    if (min(w)<=0 | hasmissing(w)) continue
+                    count++
+                    if (store & written<rows(cache)) cache[++written,.]=(i,j,l,m,w')
+                    val=quadcross(w,f[(j\l\m)])
+                    if (val>upper[i]) {
+                        upper[i]=val
+                        mix[i,.]=J(1,k,0)
+                        mix[i,(j,l,m)]=w'
+                    }
+                }
+            }
+        }
+        sizes[i]=count-start
+    }
+}
+
+// Use the same arithmetic as enumeration, including quadcross for triples.
+void _cm2_cached_hull(real matrix cache,real colvector f,real colvector upper,real matrix mix,
+    | real scalar used)
+{
+    real scalar row,i,j,l,m,val
+    real rowvector best
+    upper=f
+    best=J(1,rows(f),0)
+    if (args()==4) used=rows(cache)
+    for (row=1;row<=used;row++) {
+        i=cache[row,1]
+        j=cache[row,2]
+        l=cache[row,3]
+        m=cache[row,4]
+        if (m) val=quadcross(cache[row,5..7]',f[(j\l\m)])
+        else if (l) val=cache[row,5]*f[j]+cache[row,6]*f[l]
+        else val=f[j]
+        if (val>upper[i]) {
+            upper[i]=val
+            best[i]=row
+        }
+    }
+    mix=I(rows(f))
+    for (i=1;i<=rows(f);i++) {
+        row=best[i]
+        if (!row) continue
+        mix[i,.]=J(1,rows(f),0)
+        for (j=2;j<=4;j++) {
+            if (!cache[row,j]) break
+            mix[i,cache[row,j]]=cache[row,j+3]
+        }
+    }
+}
+
+// A dominance or hull gap above tolerance guarantees another sweep.
+// Only then reserve space during the first scan. A partially written
+// site is discarded; its slots can be reused by a later, smaller site.
+void _cm2_first_hull(real matrix x,real colvector f,real scalar tol,real scalar limit,
+    real colvector upper,real matrix mix,real matrix cache,real colvector sizes,
+    real colvector starts)
+{
+    real scalar k,i,count,used,n,capacity
+    real colvector keep,logf
+    k=rows(x)
+    keep=J(k,1,0)
+    upper=f
+    mix=I(k)
+    starts=J(k,1,0)
+    logf=ln(f)
+    // Sites are sorted by the first coordinate.
+    for (i=2;i<=k;i++) {
+        if (any((x[|1,2\i,2|]:<=x[i,2]):&(logf[|1\i|]:-logf[i]:>tol))) break
+    }
+    // If dominance alone does not establish a violation, inspect the hull
+    // already needed by the fit. Start storing at the next site; the
+    // completed sites keep their envelope values and candidate counts.
+    if (i>k) {
+        for (i=1;i<=k;i++) {
+            _cm2_hull(x,f,upper,mix,cache,count,i,keep,sizes)
+            if (ln(upper[i])-logf[i]>tol) break
+        }
+        i++
+        if (i>k) return
+    }
+    else i=1
+    n=k-1
+    capacity=min((limit,k*(n+n*(n-1)+n*(n-1)*(n-2)/6)))
+    cache=J(capacity,7,.)
+    keep=J(k,1,1)
+    used=0
+    for (;i<=k;i++) {
+        _cm2_hull(x,f,upper,mix,cache,count,i,keep,sizes,used)
+        if (used+count<=capacity) {
+            starts[i]=used+1
+            used=used+count
+        }
+    }
+}
+
+// Pack selected complete sites in place, preserving within-site tie order.
+real scalar _cm2_pack(real matrix cache,real colvector sizes,real colvector starts,
+    real colvector keep)
+{
+    real scalar i,j,used
+    used=0
+    for (i=1;i<=rows(keep);i++) {
+        if (!keep[i] | !starts[i]) continue
+        if (starts[i]!=used+1) {
+            for (j=0;j<sizes[i];j++) cache[used+j+1,.]=cache[starts[i]+j,.]
+        }
+        used=used+sizes[i]
+    }
+    return(used)
+}
+
+// Recover one nonnegative supporting slope per distinct input pair. Slopes
+// need not be unique. Verify the actual returned planes in input units.
+real matrix _cm2_planes(real matrix x, real colvector f)
+{
+    real matrix planes,D
+    real colvector h,lower,upper,flat,ax,rhs,pos,neg
+    real scalar i,j,k,lo,hi,b1,b2
+    k=rows(x)
+    planes=J(k,2,.)
+    for (i=1;i<=k;i++) {
+        // D*b >= h, including b2 >= 0. Eliminate b2 by combining each
+        // lower bound with each upper bound, leaving an interval for b1.
+        D=(x:-x[i,.]) \ (0,1)
+        h=((f:-f[i]):-1e-13*min(f)) \ 0
+        lower=selectindex(D[,2]:>0)
+        upper=selectindex(D[,2]:<0)
+        flat=selectindex(D[,2]:==0)
+        ax=D[flat,1]
+        rhs=h[flat,1]
+        for (j=1;j<=length(upper);j++) {
+            ax=ax \ (D[lower,2]*D[upper[j],1]-D[lower,1]*D[upper[j],2])
+            rhs=rhs \ (D[lower,2]*h[upper[j]]-h[lower,1]*D[upper[j],2])
+        }
+        if (any((ax:==0):&(rhs:>0))) return(J(0,2,.))
+        pos=selectindex(ax:>0)
+        neg=selectindex(ax:<0)
+        lo=0
+        if (length(pos)) lo=max(0 \ (rhs[pos,1]:/ax[pos,1]))
+        b1=lo
+        if (length(neg)) {
+            hi=min(rhs[neg,1]:/ax[neg,1])
+            if (hi<lo) return(J(0,2,.))
+            b1=lo+(hi-lo)/2
+        }
+        b2=max((h[lower,1]-D[lower,1]*b1):/D[lower,2])
+        planes[i,.]=(b1,b2)
+    }
+    return(planes)
+}
+
+// An affine level fit can provide a feasible point with less slack when
+// the current frontier is nearly flat in curvature. Test it with the same
+// strong-convexity bound, using only valid input mixtures.
+real scalar _cm2_affine_bound(real matrix x,real colvector f,real colvector target,
+    real colvector w,real matrix mixes,real colvector at,real scalar tol,
+    real colvector accepted)
+{
+    real matrix design,grad
+    real colvector coef,trial,val,slack,base,mass,res,weights,gain,allowed,active
+    real scalar d,j,p,bound,iterations
+    for (d=1;d<=3;d++) {
+        if (d<=2) design=(J(rows(x),1,1),x[,d])
+        else design=(J(rows(x),1,1),x)
+        coef=qrsolve(design,f)
+        if (hasmissing(coef) | min(coef[|2\rows(coef)|])<0) continue
+        trial=design*coef
+        if (min(trial)<=0 | hasmissing(trial)) continue
+        val=mixes*trial
+        slack=abs(ln(trial[at,1])-ln(val))
+        grad=(mixes:*trial'):/val
+        for (j=1;j<=rows(at);j++) grad[j,at[j]]=grad[j,at[j]]-1
+        // Use tightly binding cuts to match the weighted stationarity vector.
+        // Every trial multiplier is nonnegative; the full bound is recomputed.
+        base=sqrt(w):*(ln(trial)-target)
+        grad=grad:/sqrt(w)'
+        allowed=(slack:<=16*epsilon(1))
+        mass=J(rows(at),1,0)
+        res=base
+        for (iterations=1;iterations<=2*rows(x);iterations++) {
+            gain=-(grad*res)
+            gain=allowed:*gain
+            p=(order(-gain,1))[1]
+            if (gain[p]<=0) break
+            allowed[p]=0
+            active=selectindex(mass:>0)\p
+            weights=qrsolve(grad[active,.]',-base)
+            if (hasmissing(weights)) continue
+            if (min(weights)<0) continue
+            mass=J(rows(at),1,0)
+            mass[active]=weights
+            res=base+grad[active,.]'*weights
+            bound=sqrt((quadcross(res,res)+2*quadcross(mass,slack))/min(w))
+            if (bound<=tol) {
+                accepted=trial
+                return(bound)
+            }
+        }
+    }
+    return(.)
+}
+
+void _cnls_mult_fit2(string scalar xv,string scalar yv,string scalar sample,string scalar out,
+    real scalar tol, real scalar maxit,string scalar stats)
+{
+    real colvector ix,perm,y,group,w,target,z,f,feasible,lambda,at,normal
+    real colvector znext,rhs,returned,res,index,logfeas,candidate,trial,delta,step,priority,curvature,weight,subset
+    real matrix x,raw,sites,planes,alllevels,mixes,A,values,hullmix,block,cache
+    real colvector targets,uncached,keep,sizes,ranked,starts,missing_sites
+    real rowvector shift,scale,mix,grad
+    real scalar k,i,j,n,iter,center,bound,violation,comp,change,val,count,limit,used
+    st_matrix(stats,J(1,5,.))
+    ix=selectindex(st_data(.,sample))
+    x=st_data(ix,tokens(xv))
+    perm=order(x,(1,2))
+    ix=ix[perm]
+    raw=x[perm,.]
+    y=ln(st_data(ix,yv))
+    n=rows(raw)
+    group=runningsum(1\(rowsum(raw[|2,1\n,2|]:!=raw[|1,1\n-1,2|]):>0))
+    sites=panelsetup(group,1)
+    k=rows(sites)
+    x=raw[sites[,1],.]
+    shift=colmin(x)
+    scale=colmax(x)-shift
+    if (hasmissing(scale)) return
+    for (j=1;j<=2;j++) if (scale[j]==0) scale[j]=1
+    x=(x:-shift):/scale
+    w=(sites[,2]-sites[,1]:+1)/n
+    center=mean(y)
+    target=J(k,1,.)
+    for (i=1;i<=k;i++) target[i]=mean(y[|sites[i,1]\sites[i,2]|])-center
+    z=target
+    lambda=at=J(0,1,0)
+    mixes=J(0,k,0)
+    cache=J(0,7,.)
+    targets=1::k
+    sizes=keep=J(k,1,0)
+    uncached=targets
+    limit=floor(8*1024^2/56)
+    used=0
+    count=0
+    for (iter=1;iter<=maxit;iter++) {
+        f=exp(z)
+        if (min(f)<=0 | hasmissing(f)) return
+        if (iter==1) {
+            _cm2_first_hull(x,f,tol,limit,feasible,hullmix,cache,sizes,starts)
+        }
+        else if (iter==2) {
+            ranked=order(sizes,1)
+            keep[ranked]=runningsum(sizes[ranked,1]):<=limit
+            uncached=selectindex(!keep)
+            used=_cm2_pack(cache,sizes,starts,keep)
+            if (!rows(cache)) cache=J(quadcross(keep,sizes),7,.)
+            _cm2_cached_hull(cache,f,feasible,hullmix,used)
+            missing_sites=selectindex(!keep :| (starts:==0))
+            if (length(missing_sites)) {
+                _cm2_hull(x,f,feasible,hullmix,cache,count,missing_sites,keep,sizes,used)
+            }
+            used=quadcross(keep,sizes)
+        }
+        else {
+            _cm2_cached_hull(cache,f,feasible,hullmix,used)
+            if (length(uncached)) {
+                _cm2_hull(x,f,feasible,hullmix,cache,count,uncached,keep,sizes)
+            }
+        }
+        if (max(hullmix*x-x)>1e-12 | max(abs(rowsum(hullmix):-1))>1e-12) return
+        logfeas=ln(feasible)
+        normal=w:*(logfeas-target)
+        comp=0
+        for (j=1;j<=rows(at);j++) {
+            val=mixes[j,.]*feasible
+            grad=mixes[j,.]:*feasible'/val
+            grad[at[j]]=grad[at[j]]-1
+            normal=normal+lambda[j]*grad'
+            comp=comp+lambda[j]*abs(logfeas[at[j]]-ln(val))
+        }
+        bound=sqrt((quadcross(normal,1:/w,normal)+2*comp)/min(w))
+        if (bound>tol & bound<=10*tol & mod(iter,32)==0 & rows(at)) {
+            val=_cm2_affine_bound(x,feasible,target,w,mixes,at,tol,trial)
+            if (val<=tol) {
+                bound=val
+                feasible=trial
+                logfeas=ln(feasible)
+            }
+        }
+        if (bound<=tol) break
+        for (i=1;i<=k;i++) {
+            if (logfeas[i]-z[i]<=1e-14) continue
+            mix=hullmix[i,.]
+            if (rows(at)) {
+                index=selectindex(at:==i)
+                if (rows(index)) {
+                    if (min(rowmax(abs(mixes[index,.]:-mix)))<1e-13) continue
+                }
+            }
+            mixes=mixes\mix
+            at=at\i
+            lambda=lambda\0
+        }
+        if (!rows(at)) return
+        // Tangents to log(sum mix*exp(z)) - z[i] give outer halfspaces.
+        // A nonnegative dual-coordinate sweep projects toward their intersection.
+        A=mixes
+        rhs=curvature=J(rows(at),1,.)
+        for (j=1;j<=rows(at);j++) {
+            val=mixes[j,.]*f
+            A[j,.]=mixes[j,.]:*f'/val
+            A[j,at[j]]=A[j,at[j]]-1
+            rhs[j]=A[j,.]*z-(ln(val)-z[at[j]])
+            curvature[j]=quadcross(A[j,.]',1:/w,A[j,.]')
+            if (curvature[j]<=0 | missing(curvature[j])) return
+        }
+        znext=target-(A'*lambda):/w
+        // Slack cuts can retain positive multipliers for many sweeps.
+        // Try rebuilding the dual from its strongest cuts. Keep the trial
+        // only if it improves the current tangent subproblem's dual value.
+        if (iter>=8 & mod(iter,8)==0) {
+            trial=target
+            candidate=J(rows(at),1,0)
+            priority=order(-lambda,1)
+            for (i=1;i<=rows(priority);i++) {
+                j=priority[i]
+                candidate[j]=max((0,(A[j,.]*trial-rhs[j])/curvature[j]))
+                trial=trial-candidate[j]*A[j,.]':/w
+            }
+            delta=candidate-lambda
+            step=trial-znext
+            if (quadcross(delta,A*znext-rhs)>quadcross(step,w,step)/2) {
+                lambda=candidate
+                znext=trial
+            }
+        }
+        // Jointly refit the largest multipliers when several cuts bind.
+        // A singular block or negative solution gives no admissible trial.
+        if (mod(iter,32)==0) {
+            for (i=2;i<=min((k-1,rows(priority)));i++) {
+                subset=priority[|1\i|]
+                block=A[subset,.]
+                weight=cholsolve(quadcross(block',1:/w,block'),block*target-rhs[subset,1])
+                if (hasmissing(weight)) break
+                if (min(weight)<0) continue
+                candidate=J(rows(at),1,0)
+                candidate[subset]=weight
+                trial=target-(block'*weight):/w
+                delta=candidate-lambda
+                step=trial-znext
+                if (quadcross(delta,A*znext-rhs)>quadcross(step,w,step)/2) {
+                    lambda=candidate
+                    znext=trial
+                }
+            }
+        }
+        for (j=1;j<=rows(at);j++) {
+            change=max((-lambda[j],(A[j,.]*znext-rhs[j])/curvature[j]))
+            lambda[j]=lambda[j]+change
+            znext=znext-change*A[j,.]':/w
+        }
+        z=znext
+    }
+    if (iter>maxit) {
+        st_matrix(stats,(.,maxit,k,bound,.))
+        return
+    }
+    returned=exp(logfeas:+center)
+    if (min(returned)<=0 | hasmissing(returned)) return
+    if (max(abs(ln(returned)-(logfeas:+center)))>min((tol,1e-10))) return
+    planes=_cm2_planes(x,feasible)
+    if (!rows(planes)) return
+    planes=(planes:/scale)*exp(center)
+    planes=(returned-rowsum(planes:*raw[sites[,1],.]),planes)
+    alllevels=(J(k,1,1),raw[sites[,1],.])*planes'
+    if (hasmissing(alllevels) | min(alllevels)<=0) return
+    violation=max(abs(ln(diagonal(alllevels))-ln(returned))\
+                  (ln(returned)-ln(rowmin(alllevels))))
+    if (violation>1e-12) return
+    res=y-ln(returned[group,1])
+    values=(res,returned[group,1],planes[group,.])
+    if (hasmissing(values) | missing(quadcross(res,res))) return
+    st_store(ix,tokens(out),values)
+    st_matrix(stats,(quadcross(res,res),iter,k,bound,violation))
 }
 end
