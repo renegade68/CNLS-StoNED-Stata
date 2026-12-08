@@ -1,5 +1,13 @@
 # Changes
 
+## 2026-12-08 — CNLS intervals and solver update
+
+- Strict VRS fits support experimental pointwise context coefficient intervals
+  with `context(z, ci(jk2011))` or `context(z, ci(kjs2015))`. See the help
+  for assumptions and design-specific empirical coverage.
+- Stata 19 or newer uses LAPACK triangular solves in the scalar ADMM step.
+  Earlier supported versions use the original Mata triangular solves.
+
 ## 2026-12-08 — Scalar score default
 
 - Scalar `stoned` now uses MM/BC by default. Scripts that use the prior

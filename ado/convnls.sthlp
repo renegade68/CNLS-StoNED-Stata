@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 0.5.3-dev12 07dec2026 (experimental contextual intervals)}{...}
+{* *! version 0.5.4 08dec2026 (context intervals and triangular solver)}{...}
 {viewerjumpto "Syntax" "convnls##syntax"}{...}
 {viewerjumpto "Description" "convnls##description"}{...}
 {viewerjumpto "Options" "convnls##options"}{...}
@@ -699,6 +699,7 @@ vector or covariance matrix. No new predict or inference support is implied.
 {p2col 5 22 26 2: Macros}{p_end}
 {synopt:{cmd:e(rho_policy)}}penalty balancing rule: normalized or raw{p_end}
 {synopt:{cmd:e(stop_reason)}}converged, practical, maxcut, inner_maxiter, or inner_failure{p_end}
+{synopt:{cmd:e(triangular_solver)}}{cmd:lapack} on Stata 19 or newer, {cmd:mata} on Stata 16–18. Both paths use cached Cholesky factors and retain the LU fallback.{p_end}
 {synopt:{cmd:e(engine)}}{cmd:structured}{p_end}
 {synopt:{cmd:e(cmd)}}{cmd:convnls}{p_end}
 {synopt:{cmd:e(depvar)}}name of dependent variable{p_end}

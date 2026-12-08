@@ -1,4 +1,4 @@
-*! version 0.5.3-dev12  07dec2026
+*! version 0.5.4  08dec2026
 *! convnls - Convex Nonparametric Least Squares (StoNED Stage 1)
 *!
 *! Kuosmanen (2008, 2012) CNLS with Cutting Plane + ADMM.
@@ -410,7 +410,7 @@ program define convnls, eclass sortpreserve
     local residual_signature "`r(datasignature)'"
     drop `signature_resid'
     char `generate'[cnls_schema] "1"
-    char `generate'[cnls_version] "0.5.3-dev12"
+    char `generate'[cnls_version] "0.5.4"
     char `generate'[cnls_converged] "`mata_converged'"
     char `generate'[cnls_inner_status] "`= `mata_admm_info'[1,1]'"
     char `generate'[cnls_frontier] "`frontier'"
@@ -458,6 +458,7 @@ program define convnls, eclass sortpreserve
     ereturn scalar constraint_bytes = `mata_constraint_bytes'
     ereturn scalar dense_constraint_bytes = `mata_dense_bytes'
     ereturn local engine "structured"
+    ereturn local triangular_solver = cond(c(stata_version)>=19, "lapack", "mata")
     ereturn scalar factorizations = `mata_factor_stats'[1,1]
     ereturn scalar chol_solves = `mata_factor_stats'[1,2]
     ereturn scalar lu_fallbacks = `mata_factor_stats'[1,3]
@@ -482,7 +483,7 @@ program define convnls, eclass sortpreserve
     ereturn local vce          "none"
     ereturn local residual_schema "1"
     ereturn local residual_signature "`residual_signature'"
-    ereturn local version "0.5.3-dev12"
+    ereturn local version "0.5.4"
     ereturn local cmd          "convnls"
     if `q' > 0 {
         ereturn local inference_status "not_validated"
@@ -547,6 +548,13 @@ end
 // MATA ENGINE
 // ============================================================================
 version 16.0
+// Resolve function names at load time so Stata 16 can compile the same Mata code.
+local lower solvelower
+local upper solveupper
+if c(stata_version) >= 19 {
+    local lower solvelowerlapacke
+    local upper solveupperlapacke
+}
 mata:
 mata set matastrict on
 
@@ -1725,7 +1733,7 @@ real colvector _convnls_admm_resume(real matrix ZtZ, real colvector Zty,
             factor_dirty = 0
         }
         if (factor_ok) {
-            delta = solveupper(Lt, solvelower(L, rhs))
+            delta = `upper'(Lt, `lower'(L, rhs))
             info[13] = info[13] + 1
         }
         else delta = J(n_vars, 1, .)

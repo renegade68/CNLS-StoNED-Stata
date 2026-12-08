@@ -43,6 +43,10 @@ The prior public version is available as a [fixed ZIP download](https://github.c
 Extract it into a separate folder and use the installation commands above
 in a fresh Stata session with that folder's path.
 
+On Stata 19 or newer, `convnls` uses LAPACK for repeated triangular solves.
+Stata 16–18 uses the original Mata functions. After a fit,
+`display e(triangular_solver)` identifies the active path.
+
 Native MOM and legacy methods need no Python. Public-reference QLE (including
 its `diagnose` row) and the sparse engine require separate optional environments;
 see [dependencies](DEPENDENCIES.txt).
